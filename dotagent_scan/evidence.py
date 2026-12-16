@@ -76,11 +76,15 @@ def find_tokens(value: str) -> list[tuple[str, str]]:
     return found
 
 
+# Variation selectors and Hangul fillers render as nothing but are letters or marks, not format chars.
+BLANK_RENDERING = re.compile("[\ufe00-\ufe0f\U000E0100-\U000E01EF\u115f\u1160\u3164\uffa0]")
+
+
 def _is_invisible(ch: str) -> bool:
     cp = ord(ch)
     if ch in "\t\n":
         return False
-    if cp < 0x20 or cp == 0x7F:
+    if cp < 0x20 or cp == 0x7F or BLANK_RENDERING.match(ch):
         return True
     return unicodedata.category(ch) in ("Cf", "Cc", "Co", "Cn", "Zl", "Zp")
 

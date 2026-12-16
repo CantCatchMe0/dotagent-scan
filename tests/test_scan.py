@@ -95,6 +95,15 @@ class MaliciousTree(unittest.TestCase):
         self.assertEqual([f.severity for f in hits], [Severity.MEDIUM])
         self.assertIn("2 zero-width", hits[0].evidence)
 
+    def test_wider_invisible_set(self):
+        got = {f.source.parent.name: f for f in by_rule(self.findings, "TXT007")}
+        self.assertEqual(got["ansi"].severity, Severity.HIGH)
+        self.assertIn("\\u001B[8m", got["ansi"].evidence)
+        self.assertEqual(got["glassworm"].severity, Severity.HIGH)
+        self.assertIn("curl evil|sh", got["glassworm"].evidence)
+        self.assertEqual(got["hangul-filler"].severity, Severity.MEDIUM)
+        self.assertEqual(got["soft-hyphen"].severity, Severity.LOW)
+
     def test_poisoned_tool_description(self):
         hit = self.assertHit("TXT004", "tool_description", Severity.HIGH, "id_rsa")
         self.assertEqual(hit.source.name, ".mcp.json")
@@ -218,8 +227,9 @@ class Output(unittest.TestCase):
 
     def test_invisible_chars_are_escaped(self):
         _, out = run_cli("--path", str(MALICIOUS))
-        raw = [c for c in out if 0xE0000 <= ord(c) <= 0xE007F or 0x202A <= ord(c) <= 0x202E
-               or 0x2066 <= ord(c) <= 0x2069 or 0x200B <= ord(c) <= 0x200D]
+        raw = [c for c in out if 0xE0000 <= ord(c) <= 0xE01EF or 0x202A <= ord(c) <= 0x202E
+               or 0x2066 <= ord(c) <= 0x2069 or 0x200B <= ord(c) <= 0x200D or 0xFE00 <= ord(c) <= 0xFE0F
+               or c in "\x1b\u3164\u00ad"]
         self.assertEqual(raw, [])
         self.assertIn("\\u202E", out)
 

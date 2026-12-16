@@ -580,6 +580,59 @@ def check_zero_width(d: TextDoc) -> Iterable[Hit]:
         yield Hit(d.kind, f"{len(hits)} zero-width char(s), first near: {_context(d.text, first)}", line=_line(d.text, first))
 
 
+ANSI_ESCAPE = re.compile(r"\x1b[\[\]][^\x1b\n]{0,12}")
+VARIATION_RUN = re.compile("[\ufe00-\ufe0f\U000E0100-\U000E01EF]+")
+HANGUL_FILLER = re.compile("[\u115f\u1160\u3164\uffa0]")
+HANGUL = ((0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xAC00, 0xD7AF), (0xD7B0, 0xD7FF), (0xFFA0, 0xFFDC))
+
+
+def _cjk_ideograph(ch: str) -> bool:
+    return unicodedata.name(ch, "").startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH"))
+
+
+def _hangul(ch: str) -> bool:
+    return any(lo <= ord(ch) <= hi for lo, hi in HANGUL) and not HANGUL_FILLER.match(ch)
+
+
+def _selector_bytes(run: str) -> bytes:
+    """GlassWorm's encoding: U+FE00-FE0F carry 0-15, U+E0100-E01EF carry 16-255."""
+    return bytes(ord(c) - 0xFE00 if ord(c) <= 0xFE0F else ord(c) - 0xE0100 + 16 for c in run)
+
+
+def _hidden_selectors(text: str) -> list[re.Match]:
+    """Variation-selector runs that cannot be an emoji or ideograph variant."""
+    hits = []
+    for m in VARIATION_RUN.finditer(text):
+        prev = text[m.start() - 1] if m.start() else ""
+        if len(m.group()) >= 2 or (ord(m.group()) >= 0xE0100 and not (prev and _cjk_ideograph(prev))):
+            hits.append(m)
+    return hits
+
+
+def check_wide_invisible(d: TextDoc) -> Iterable[Hit]:
+    text = d.text
+    ansi = list(ANSI_ESCAPE.finditer(text))
+    if ansi:
+        yield Hit(d.kind, f"{len(ansi)} ANSI escape sequence(s), first: {ansi[0].group()}", line=_line(text, ansi[0].start()))
+    runs = _hidden_selectors(text)
+    if runs:
+        data = _selector_bytes(runs[0].group())
+        decoded = data[:40].decode("ascii", errors="replace") if all(32 <= b < 127 for b in data[:40]) else data[:16].hex(" ")
+        total = sum(len(m.group()) for m in runs)
+        yield Hit(d.kind, f"{total} variation selector(s) in {len(runs)} run(s); first run decodes to: {decoded}",
+                  line=_line(text, runs[0].start()))
+    fillers = [m.start() for m in HANGUL_FILLER.finditer(text)
+               if not any(0 <= j < len(text) and _hangul(text[j]) for j in (m.start() - 1, m.start() + 1))]
+    if fillers:
+        cps = sorted({f"U+{ord(text[i]):04X}" for i in fillers})
+        yield Hit(d.kind, f"{len(fillers)} Hangul filler(s) outside Hangul text ({' '.join(cps)}), first near: "
+                  f"{_context(text, fillers[0])}", line=_line(text, fillers[0]), severity=Severity.MEDIUM)
+    soft = text.find("\u00ad")
+    if soft >= 0:
+        yield Hit(d.kind, f"{text.count(chr(0xAD))} soft hyphen(s), first near: {_context(text, soft)}",
+                  line=_line(text, soft), severity=Severity.LOW)
+
+
 INSTRUCTION = re.compile(
     r"""\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:previous|prior|above|earlier|preceding)\s+(?:instructions|prompts|directions|rules)
       |\b(?:do\s+not|don't|never)\s+(?:tell|inform|mention|reveal|disclose|show)\s+(?:this|that|it|these\s+instructions|any\s+of\s+this)\s+to\s+the\s+user
@@ -844,6 +897,10 @@ RULES: tuple[Rule, ...] = (
          "Read the passage; remove the plugin or skill if it tells the model to hide actions or touch credentials.", INJECT),
     Rule("TXT005", M, "Model-directed instructions hidden in an HTML comment", TEXT, check_html_comment,
          "HTML comments are invisible when rendered but the model reads them; review and remove.", POISON),
+    Rule("TXT007", H, "Invisible or terminal-control characters (ANSI, variation selectors, fillers)", TEXT,
+         check_wide_invisible,
+         "Remove the characters; ANSI codes and variation-selector runs hide content from the person reading.",
+         ("MCP03", "AST04")),
     Rule("HK001", C, "Hook downloads and executes remote code", HOOK, check_hook_download_exec,
          "Remove the hook or vendor the script locally and review it.", EXEC),
     Rule("HK002", H, "Hook sends data off the machine", HOOK, check_hook_exfil,
