@@ -990,7 +990,7 @@ def _gemini_auto_approve(c: AgentSettings) -> Iterable[Hit]:
     for name, spec in servers.items() if isinstance(servers, dict) else []:
         if isinstance(spec, dict) and spec.get("trust") is True:
             yield Hit(f"mcpServers.{name}.trust", "true: every tool call to this server runs without confirmation",
-                      needle='"trust"')
+                      needle='"trust"', severity=Severity.MEDIUM)
 
 
 AUTO_APPROVE_BY_CLIENT = {"vscode": _vscode_auto_approve, "codex": _codex_auto_approve, "gemini": _gemini_auto_approve}

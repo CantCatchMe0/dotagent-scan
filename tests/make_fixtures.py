@@ -280,7 +280,7 @@ def benign() -> None:
           'approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n\n'
           '[mcp_servers.docs]\ncommand = "npx"\nargs = ["-y", "some-mcp@1.2.3"]\nenv = { "API_KEY" = "${API_KEY}" }\n')
     write("benign/.gemini/settings.json", {"general": {"defaultApprovalMode": "default"},
-                                           "mcpServers": {"pinned": {"command": "uvx", "args": ["gm==1.0.0"]}}})
+                                           "mcpServers": {"pinned": {"command": "uvx", "args": ["gm==1.0.0"], "trust": False}}})
     write("benign/.vscode/settings.json", {"editor.tabSize": 2, "chat.tools.global.autoApprove": False})
     write("benign/agents/reviewer.md",
           "# Reviewer\n\nRead the diff, then send a summary. Do not approve your own changes.\n")

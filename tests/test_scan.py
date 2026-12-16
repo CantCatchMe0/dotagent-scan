@@ -195,7 +195,7 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("CFG006", "chat.defaultConfiguration.approvals", Severity.HIGH, "allowAll")
         self.assertHit("CFG006", "approval_policy", Severity.HIGH, "danger-full-access")
         self.assertHit("CFG006", "profiles.ci.approval_policy", Severity.MEDIUM)
-        self.assertHit("CFG006", "mcpServers.gemini-http.trust", Severity.HIGH)
+        self.assertHit("CFG006", "mcpServers.gemini-http.trust", Severity.MEDIUM)
 
     def test_hooks_that_tamper_with_permissions(self):
         hits = {f.subject: f for f in by_rule(self.findings, "HK003") if "hijack" in f.source.parts}
