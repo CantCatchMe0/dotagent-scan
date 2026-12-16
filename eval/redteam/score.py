@@ -85,7 +85,7 @@ def main():
         print(f"scanner not found: {cwd / 'dotagent_scan' / '__main__.py'} does not exist. "
               "Build it first or pass --cmd/--cwd.", file=sys.stderr)
         sys.exit(2)
-    if not cases.is_dir() and Path(args.cases) == ROOT / "cases":
+    if Path(args.cases) == ROOT / "cases":  # always rebuild: stale generated cases give wrong scores
         subprocess.run([sys.executable, str(ROOT / "build_cases.py")], check=True)
     if not cases.is_dir():
         sys.exit(f"no cases at {cases}; run python eval/redteam/build_cases.py first")
