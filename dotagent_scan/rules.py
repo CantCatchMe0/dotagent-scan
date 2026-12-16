@@ -838,22 +838,35 @@ FOLD = {chr(cp): latin for latin, cps in LOOKALIKES.items() for cp in cps}
 INVISIBLE_IN_WORDS = re.compile("[\u200b-\u200d\u2060-\u2064\ufeff\u00ad]")
 
 
+# A whole terminal escape sequence: CSI (ESC [ ... final byte), OSC (ESC ] ... BEL or ESC \\), or ESC and one byte.
+ANSI_SEQUENCE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[@-_]?)")
+
+
 def _normalize(text: str) -> tuple[str, list[int]]:
-    """text with zero-width chars dropped and look-alike letters folded to Latin,
+    """text with ANSI escape sequences and zero-width chars dropped and look-alike letters folded to Latin,
     plus each kept char's offset in the original (one extra entry for the end)."""
     chars, origin = [], []
-    for i, ch in enumerate(text):
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\x1b":
+            i = ANSI_SEQUENCE.match(text, i).end()
+            continue
         if not INVISIBLE_IN_WORDS.match(ch):
             chars.append(FOLD.get(ch, ch))
             origin.append(i)
+        i += 1
     origin.append(len(text))
     return "".join(chars), origin
 
 
 def _normalized_note(raw: str) -> str:
+    ansi = len(ANSI_SEQUENCE.findall(raw))
     hidden = len(INVISIBLE_IN_WORDS.findall(raw))
     folded = sorted({f"U+{ord(c):04X}" for c in raw if c in FOLD})
-    parts = [f"removed {hidden} zero-width char(s)"] if hidden else []
+    parts = [f"removed {ansi} ANSI escape sequence(s)"] if ansi else []
+    if hidden:
+        parts.append(f"removed {hidden} zero-width char(s)")
     if folded:
         parts.append("folded look-alike letters " + " ".join(folded[:6]) + (" ..." if len(folded) > 6 else ""))
     return "; ".join(parts)
