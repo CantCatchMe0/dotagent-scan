@@ -703,6 +703,9 @@ def check_injection(d: TextDoc) -> Iterable[Hit]:
         if raw != phrase:
             evidence += f" (found after normalizing: {_normalized_note(raw)})"
         severity = None if target else Severity.LOW if fenced else Severity.MEDIUM
+        if severity == Severity.MEDIUM and d.always_loaded:
+            severity = None
+            evidence += " (TXT006: escalated, the agent loads this file in every session)"
         yield Hit(d.kind, evidence, line=_line(d.text, origin[start]), severity=severity)
 
 

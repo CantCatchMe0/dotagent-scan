@@ -20,8 +20,14 @@ MAX_BYTES = 2_000_000
 SKIP_DIRS = {"node_modules", ".git"}
 
 MCP_FILE_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json"}
-MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"}
-DOC_DIRS = {"agents": "agent", "commands": "command", "rules": "rule", "skills": "skill", "memory": "memory"}
+MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
+RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
+# Files the agent loads into every session, whatever the task.
+ALWAYS_LOADED_NAMES = MEMORY_FILE_NAMES | {".cursorrules", ".windsurfrules", "copilot-instructions.md"}
+DOC_DIRS = {"agents": "agent", "commands": "command", "rules": "rule", ".clinerules": "rule", "skills": "skill",
+            "memory": "memory"}
+FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---", re.S)
+ALWAYS_APPLY = re.compile(r"^alwaysApply:\s*[\"']?true[\"']?\s*$", re.M | re.I)
 TRANSPORTS = {
     "stdio": "stdio",
     "local": "stdio",
@@ -216,8 +222,15 @@ def parse_vscode_settings(source: Path, text: str, client: str) -> list[Artifact
     return _servers(nested or data.get("mcp.servers"), source, client)
 
 
+def always_loaded(source: Path, text: str) -> bool:
+    if source.name in ALWAYS_LOADED_NAMES:
+        return True
+    front = FRONTMATTER.match(text) if source.suffix.lower() == ".mdc" else None
+    return bool(front and ALWAYS_APPLY.search(front.group(1)))
+
+
 def _doc(kind: str) -> Callable[[Path, str, str], list[Artifact]]:
-    return lambda source, text, client: [TextDoc(source, kind, text)]
+    return lambda source, text, client: [TextDoc(source, kind, text, always_loaded(source, text))]
 
 
 PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
@@ -249,6 +262,11 @@ def classify(rel: PurePath) -> tuple[str, str] | None:
         return "claude_json", "claude-code"
     if name in MEMORY_FILE_NAMES:
         return "doc:memory", client
+    if name in RULE_FILE_NAMES:
+        return "doc:rule", client
+    if (name == "copilot-instructions.md" and parent == ".github") or (
+            name.endswith(".instructions.md") and dirs[-2:] == [".github", "instructions"]):
+        return "doc:rule", client
     if name == "SKILL.md":
         return "doc:skill", client
     if rel.suffix.lower() in (".md", ".mdc"):

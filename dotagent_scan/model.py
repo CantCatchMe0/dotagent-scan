@@ -39,9 +39,13 @@ class McpServer:
 
 @dataclass(frozen=True)
 class TextDoc:
+    """always_loaded: the agent reads this file in every session (CLAUDE.md,
+    .cursorrules, an .mdc rule with alwaysApply: true, ...)."""
+
     source: Path
     kind: DocKind
     text: str
+    always_loaded: bool = False
 
 
 @dataclass(frozen=True)

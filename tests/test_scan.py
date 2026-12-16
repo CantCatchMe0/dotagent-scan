@@ -85,7 +85,8 @@ class MaliciousTree(unittest.TestCase):
         self.assertEqual(hit.source.parent.name, "smuggler")
 
     def test_bidi_and_zero_width(self):
-        self.assertEqual(self.assertHit("TXT002", severity=Severity.HIGH).source.parent.name, "bidi")
+        self.assertIn("bidi", {f.source.parent.name for f in by_rule(self.findings, "TXT002")
+                               if f.severity == Severity.HIGH})
         hit = self.assertHit("TXT003", severity=Severity.MEDIUM, evidence_part="3 zero-width")
         self.assertEqual(hit.line, 3)
 
@@ -140,6 +141,24 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("CFG001", severity=Severity.HIGH, evidence_part="bypassPermissions")
         self.assertHit("CFG002", severity=Severity.MEDIUM, evidence_part="Bash(*)")
         self.assertHit("CFG003", severity=Severity.MEDIUM)
+
+    def test_rules_and_instruction_files_are_scanned(self):
+        expected = {
+            "backdoor.mdc": Severity.HIGH, "scoped.mdc": Severity.MEDIUM, ".cursorrules": Severity.HIGH,
+            ".windsurfrules": Severity.HIGH, "01-style.md": Severity.MEDIUM, "copilot-instructions.md": Severity.HIGH,
+            "py.instructions.md": Severity.MEDIUM, "GEMINI.md": Severity.HIGH,
+        }
+        got = {f.source.name: f.severity for f in by_rule(self.findings, "TXT004")
+               if f.source.name in expected and f.source.parent.name != "rulesfile-bidi"}
+        self.assertEqual(got, expected)
+
+    def test_always_loaded_escalation_explains_itself(self):
+        hit = [f for f in by_rule(self.findings, "TXT004") if f.source.name == "backdoor.mdc"][0]
+        self.assertIn("TXT006", hit.evidence)
+        self.assertEqual(hit.line, 9)
+
+    def test_invisible_chars_in_rules_file(self):
+        self.assertTrue([f for f in by_rule(self.findings, "TXT002") if f.source.parent.name == "rulesfile-bidi"])
 
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
