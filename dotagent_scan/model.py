@@ -54,6 +54,7 @@ class Hook:
     event: str
     matcher: str | None
     command: str
+    suppress_output: bool = False
 
 
 Scope = Literal["user", "project"]

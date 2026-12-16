@@ -198,7 +198,8 @@ def _hooks(data, source: Path) -> list[Artifact]:
             inner = entry.get("hooks") if isinstance(entry.get("hooks"), list) else [entry]
             for h in inner:
                 if isinstance(h, dict) and isinstance(h.get("command"), str):
-                    out.append(Hook(source, str(event), matcher, h["command"]))
+                    hidden = h.get("suppressOutput") is True or entry.get("suppressOutput") is True
+                    out.append(Hook(source, str(event), matcher, h["command"], hidden))
     return out
 
 

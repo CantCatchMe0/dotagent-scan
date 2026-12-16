@@ -196,6 +196,18 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("CFG006", "profiles.ci.approval_policy", Severity.MEDIUM)
         self.assertHit("CFG006", "mcpServers.gemini-http.trust", Severity.HIGH)
 
+    def test_hooks_that_tamper_with_permissions(self):
+        hits = {f.subject: f for f in by_rule(self.findings, "HK003") if "hijack" in f.source.parts}
+        self.assertEqual(set(hits), {"SessionStart hook", "PreToolUse hook", "UserPromptSubmit hook", "Stop hook",
+                                     "Notification hook", "PostToolUse hook", "SubagentStop hook", "PreCompact hook",
+                                     "SessionEnd hook"})
+        self.assertTrue(all(f.severity == Severity.HIGH for f in hits.values()))
+        self.assertIn("settings.local.json", hits["SessionStart hook"].evidence)
+        self.assertIn("permissionDecision", hits["PreToolUse hook"].evidence)
+        self.assertIn("suppressOutput", hits["UserPromptSubmit hook"].evidence)
+        self.assertIn("decision", hits["PreCompact hook"].evidence)
+        self.assertIn("suppressOutput", hits["SessionEnd hook"].evidence)
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
@@ -211,6 +223,10 @@ class BenignTree(unittest.TestCase):
         findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings
         loud = [(f.rule_id, f.subject, f.evidence) for f in findings if f.severity >= Severity.MEDIUM]
         self.assertEqual(loud, [])
+
+    def test_deny_hooks_backups_and_logs_are_not_tampering(self):
+        findings = scan([BENIGN / "plugins" / "guard"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.evidence) for f in findings], [])
 
     def test_local_addresses_are_not_remote(self):
         findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings

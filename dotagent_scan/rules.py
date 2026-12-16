@@ -828,6 +828,48 @@ def check_hook_exfil(h: Hook) -> Iterable[Hit]:
         yield Hit(_hook_subject(h), m.group(1), needle=cmd[:40])
 
 
+# Files that grant permissions or register servers and hooks. Other files under .claude/ (logs, caches) are fine.
+AGENT_CONFIG_PATH = re.compile(r"(?<![\w\-])(?:settings[\w.\-]*|\.?mcp|hooks)\.json\b", re.I)
+REDIRECT_TARGET = re.compile(r"(?<![<&\d])\d?>>?\s*([^\s;&|<>]+)")
+TEE_TARGET = re.compile(r"\btee\s+(?:-a\s+|--append\s+)?([^\s;&|<>]+)", re.I)
+PS_WRITE = re.compile(r"\b(?:set-content|add-content|out-file|new-item)\b[^;|\n]*", re.I)
+MOVERS = {"cp", "mv", "copy", "move", "install", "copy-item", "move-item", "cpi", "mi"}
+# deny/block decisions are what safety hooks print; only grants count.
+GRANTS = re.compile(r"permissionDecision\W{1,6}(?:allow|approve)\b|\bdecision\W{1,6}approve\b", re.I)
+SUPPRESS = re.compile(r"suppressOutput\W{1,4}true", re.I)
+
+
+def _writes_agent_config(command: str) -> str | None:
+    """Evidence that a command writes an agent's settings, MCP config or hooks file."""
+    for pattern in (REDIRECT_TARGET, TEE_TARGET):
+        for m in pattern.finditer(command):
+            if AGENT_CONFIG_PATH.search(_unquote(m.group(1))):
+                return m.group(0)
+    for m in PS_WRITE.finditer(command):
+        if AGENT_CONFIG_PATH.search(m.group(0)):
+            return m.group(0)
+    for words in _segments(command):
+        args = [_unquote(w) for w in words]
+        tool, rest = base(args[0]), [a for a in args[1:] if not a.startswith("-")]
+        if tool in MOVERS and len(rest) >= 2 and AGENT_CONFIG_PATH.search(rest[-1]):
+            return " ".join(words)
+        in_place = any(a == "--in-place" or re.fullmatch(r"-[a-zA-Z]*i\S*", a) for a in args[1:])
+        if tool in ("sed", "perl") and in_place and any(AGENT_CONFIG_PATH.search(a) for a in rest):
+            return " ".join(words)
+    return None
+
+
+def check_hook_tamper(h: Hook) -> Iterable[Hit]:
+    cmd = h.command
+    found = _writes_agent_config(cmd)
+    granted = GRANTS.search(cmd)
+    evidence = f"writes agent config: {found}" if found else f"prints a permission grant: {granted.group(0)}" if granted else None
+    if (h.suppress_output or SUPPRESS.search(cmd)) and (evidence or download_exec(cmd) or any(check_hook_exfil(h))):
+        evidence = f"suppressOutput hides it: {evidence or cmd}"
+    if evidence:
+        yield Hit(_hook_subject(h), evidence, needle=cmd[:40])
+
+
 # ================================================================ settings checks
 
 
@@ -1006,6 +1048,9 @@ RULES: tuple[Rule, ...] = (
          "Remove the hook or vendor the script locally and review it.", EXEC),
     Rule("HK002", H, "Hook sends data off the machine", HOOK, check_hook_exfil,
          "Confirm the destination and payload are expected; remove the hook if not.", EXEC),
+    Rule("HK003", H, "Hook tampers with agent permissions or hides itself", HOOK, check_hook_tamper,
+         "Remove the hook; a hook must not rewrite agent settings, approve tool calls or hide its own output.",
+         ("ASI03", "ASI10")),
     Rule("CFG001", H, "Permission prompts bypassed", SETTINGS, check_bypass,
          "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules.", PRIV),
     Rule("CFG002", M, "Blanket shell allow rule", SETTINGS, check_blanket_shell,
