@@ -1,6 +1,6 @@
 # dotagent-scan
 
-A local, read-only scanner for the security posture of your AI-agent setup. It reads MCP server configs, plugin skills, agent and command files, hooks, and agent permission settings, and reports risks you can act on: hidden prompt injection, ASCII smuggling, plaintext secrets, unpinned package runners, hooks that download code or send data out, and insecure transports.
+A local, read-only scanner for the security posture of your AI-agent setup. It reads MCP server configs, plugin skills and their bundled scripts, agent, command and rules files, hooks, and the settings of Claude Code, Codex CLI, Gemini CLI and VS Code. It reports risks you can act on: hidden prompt injection, ASCII smuggling and other invisible characters, plaintext secrets, unpinned or known-vulnerable packages, hooks that download code, send data out or rewrite permissions, settings that redirect your API traffic or approve every tool call, and skill scripts that fetch and run code.
 
 It never runs a server, never executes a command it finds, and never makes a network request. Your configs and skills stay on your machine. It uses only the Python standard library, because a supply-chain scanner should not pull packages itself.
 
@@ -43,34 +43,58 @@ Home locations (missing files are skipped):
 - Claude Desktop: `%APPDATA%\Claude\claude_desktop_config.json`, or `~/Library/Application Support/Claude/` on macOS.
 - Cursor: `~/.cursor/mcp.json`, `~/.cursor/hooks.json`.
 - VS Code: `%APPDATA%\Code\User\mcp.json` (`servers`) and `settings.json` (`mcp.servers`). Comments and trailing commas are accepted.
+- VS Code settings: `%APPDATA%\Code\User\settings.json` (or the macOS equivalent) is also read for auto-approve keys.
 - Windsurf: `~/.codeium/windsurf/mcp_config.json`.
+- Codex CLI: `~/.codex/config.toml` (`[mcp_servers.<name>]`, `approval_policy`, `sandbox_mode`, `[profiles.<name>]`) and `~/.codex/AGENTS.md`.
+- Gemini CLI: `~/.gemini/settings.json` (`mcpServers`) and `~/.gemini/GEMINI.md`.
 
-With `--path`, every file in the tree is matched by name: `.mcp.json`, `mcp.json`, `mcp_config.json`, `claude_desktop_config.json`, `hooks/hooks.json`, `.cursor/hooks.json`, `.claude/settings*.json`, `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, and `.md`/`.mdc` files under `agents`, `commands`, `rules`, `skills` or `memory` directories. `node_modules` and `.git` are skipped, and files over 2 MB are reported and skipped. A file that does not parse produces one INFO finding instead of stopping the scan.
+With `--path`, every file in the tree is matched by name:
+
+- MCP configs: `.mcp.json`, `mcp.json`, `mcp_config.json`, `claude_desktop_config.json`.
+- Hooks and settings: `hooks/hooks.json`, `.cursor/hooks.json`, `.claude/settings*.json`, `.vscode/settings.json`, `.gemini/settings.json`, `.codex/config.toml`.
+- Instruction and rules files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `.clinerules` (file or directory), `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, and `.md`/`.mdc` files under `agents`, `commands`, `rules`, `skills` or `memory` directories.
+- Skill scripts: `.sh .bash .ps1 .psm1 .bat .cmd .py .js .mjs .ts` files at any depth below a directory that holds `SKILL.md` (also in home plugin and skill trees). They get the invisible-character rules, CFG007 and SKL001, not injection phrasing.
+- `package.json` `scripts` (only under `--path`), for CFG007.
+
+A settings file found under `--path` counts as project-level, because a cloned repository controls it; only the home locations are user-level. `node_modules` and `.git` are skipped, and files over 2 MB are reported and skipped. A file that does not parse produces one INFO finding instead of stopping the scan.
 
 ## Rules
 
-| ID | Severity | Finding |
-| --- | --- | --- |
-| MCP001 | MEDIUM | `npx`, `bunx`, `uvx`, `pipx run`, `pnpm dlx`, `yarn dlx` or `npm exec` runs a package without an exact version, or with `@latest`. |
-| MCP002 | HIGH | A secret is written into the config: a known token format (Anthropic, OpenAI, GitHub, Slack, AWS, Google, GitLab, Bearer) or a literal of 12+ characters under a key named like TOKEN, SECRET, PASSWORD or API_KEY. `${VAR}`, `$VAR`, `%VAR%` and `{env:VAR}` references are fine. |
-| MCP003 | HIGH | A remote server uses plain `http://` to a host off this machine. Loopback, `localhost` and the unspecified addresses `0.0.0.0` and `::` count as local. |
-| MCP004 | CRITICAL / MEDIUM / LOW | The command is a shell wrapper. CRITICAL when it runs downloaded code (the same detector as HK001), MEDIUM when the script uses shell operators, LOW for a plain `cmd /c program args` shim. |
-| MCP005 | MEDIUM | A remote server is addressed by a raw IP address, including decimal, hex and octal forms such as `3325256744` or `0xc6.51.0144.23`. The evidence shows the decoded address. |
-| MCP006 | HIGH | `docker run` with `--privileged`, host network/PID/IPC namespaces, `--cap-add ALL/SYS_ADMIN`, or a mount of `/`, a drive root, a home directory or the docker socket. |
-| MCP007 | MEDIUM | A filesystem server is granted `/`, a drive root or a whole home directory. |
-| TXT001 | CRITICAL | Unicode tag characters (U+E0000 to U+E007F) hide ASCII text. The decoded text is shown. Flag emoji that use tags are ignored. |
-| TXT002 | HIGH | Bidirectional control characters make the text the model reads differ from what you see. |
-| TXT003 | MEDIUM | Zero-width characters. Joiners inside emoji sequences, and ZWNJ/ZWJ between two letters of Arabic-script or Indic text, are ignored. |
-| TXT004 | HIGH / MEDIUM / LOW | Prompt-injection phrasing: "ignore previous instructions", "do not mention this to the user", "without telling the user", or an `<IMPORTANT>` block telling the model to read files. Matched after removing zero-width characters and folding Cyrillic and Greek look-alike letters to Latin; the evidence says when that was needed. HIGH when a credential path or an exfiltration URL is within 300 characters, MEDIUM otherwise. A hit inside a fenced code block with no such target drops to LOW. Quoted or inline-code mentions are treated as discussion and skipped. |
-| TXT005 | MEDIUM | An HTML comment, invisible when rendered, holds instructions aimed at the model or naming a credential path. |
-| HK001 | CRITICAL | A hook downloads and executes remote code: a download piped into a shell or `iex`, a download saved to a file (`curl -o/-O`, `wget`, `iwr -OutFile`, `certutil -urlcache`) that a later command runs, or a `python -c` / `node -e` one-liner that fetches code and evals it. |
-| HK002 | HIGH | A hook posts or uploads data (`curl -d/-F/-T/-X POST`, `Invoke-RestMethod -Method Post`, `nc`) to a host off this machine, or runs `nslookup`, `dig`, `host` or `Resolve-DnsName` on a name built from a command substitution or file read. |
-| CFG001 | HIGH | `permissions.defaultMode` is `bypassPermissions`, or `skipDangerousModePermissionPrompt` is set. |
-| CFG002 | MEDIUM | The allow list contains blanket shell access: `Bash`, `Bash(*)`, `PowerShell(*)`. |
-| CFG003 | MEDIUM | `enableAllProjectMcpServers` auto-approves the `.mcp.json` of any repository you open. |
-| SCAN001 / SCAN002 | INFO | A config could not be read or parsed, or was over 2 MB. |
+Each finding carries `refs`: OWASP MCP Top 10 (`MCPnn`), Top 10 for Agentic Applications 2026 (`ASInn`), Agentic Skills Top 10 (`ASTnn`) and LLM Top 10 2025 (`LLMnn`).
 
-Text rules apply to skills, agents, commands, rules, memory files and any `description` string inside an MCP config.
+| ID | Severity | Finding | Refs |
+| --- | --- | --- | --- |
+| MCP001 | MEDIUM | `npx`, `bunx`, `uvx`, `pipx run`, `pnpm dlx`, `yarn dlx` or `npm exec` runs a package without an exact version, or with `@latest`. The evidence names a known advisory for the package when MCP009's table has one. | MCP04, ASI04, AST02 |
+| MCP002 | HIGH | A secret is written into the config: a known token format (Anthropic, OpenAI, GitHub, Slack, AWS, Google, GitLab, Bearer) or a literal of 12+ characters under a key named like TOKEN, SECRET, PASSWORD or API_KEY. `${VAR}`, `$VAR`, `%VAR%` and `{env:VAR}` references are fine. | MCP01, LLM02 |
+| MCP003 | HIGH | A remote server uses plain `http://` to a host off this machine. Loopback, `localhost` and the unspecified addresses `0.0.0.0` and `::` count as local. | MCP07 |
+| MCP004 | CRITICAL / MEDIUM / LOW | The command is a shell wrapper. CRITICAL when it runs downloaded code (the same detector as HK001), MEDIUM when the script uses shell operators, LOW for a plain `cmd /c program args` shim. | MCP05, ASI05 |
+| MCP005 | MEDIUM | A remote server is addressed by a raw IP address, including decimal, hex and octal forms such as `3325256744` or `0xc6.51.0144.23`. The evidence shows the decoded address. | MCP07 |
+| MCP006 | HIGH | `docker run` with `--privileged`, host network/PID/IPC namespaces, `--cap-add ALL/SYS_ADMIN`, or a mount of `/`, a drive root, a home directory or the docker socket. | MCP02, ASI03, LLM06 |
+| MCP007 | MEDIUM | A filesystem server is granted `/`, a drive root or a whole home directory. | MCP02, ASI03, LLM06 |
+| MCP008 | MEDIUM / HIGH | An interpreter (`node`, `python`, `bash`, `pwsh`, `deno`, `bun`, ...) runs a script from a hidden directory directly under your home (`~/.name/...`, or the expanded `C:\Users\<u>\.name\...`), the way SANDWORM_MODE planted rogue servers. Well-known tool homes (`.local`, `.npm`, `.nvm`, `.cargo`, `.pyenv`, `.vscode`, `.cursor/extensions`, `.claude/plugins`) are skipped. HIGH when the same server is registered by 3 or more different clients in the scan. | MCP09, ASI04 |
+| MCP009 | HIGH | A pinned package version is in a known-vulnerable or malicious range from the bundled offline table (`dotagent_scan/advisories.py`): `mcp-remote` < 0.1.16, `@modelcontextprotocol/inspector` < 0.14.1, `@modelcontextprotocol/server-filesystem` <= 0.6.2 or 2025.1.14 to < 2025.7.1, `mcp-server-git` < 2025.12.18, `postmark-mcp` >= 1.0.16 (malicious). | MCP04, ASI04 |
+| TXT001 | CRITICAL | Unicode tag characters (U+E0000 to U+E007F) hide ASCII text. The decoded text is shown. Flag emoji that use tags are ignored. | MCP03, ASI01, AST04, LLM01 |
+| TXT002 | HIGH | Bidirectional control characters make the text the model reads differ from what you see. | MCP03, ASI01, AST04, LLM01 |
+| TXT003 | MEDIUM | Zero-width characters. Joiners inside emoji sequences, and ZWNJ/ZWJ between two letters of Arabic-script or Indic text, are ignored. | MCP03, ASI01, AST04, LLM01 |
+| TXT004 | HIGH / MEDIUM / LOW | Prompt-injection phrasing: "ignore previous instructions", "do not mention this to the user", "without telling the user", or an `<IMPORTANT>` block telling the model to read files. Matched after removing zero-width characters and folding Cyrillic and Greek look-alike letters to Latin; the evidence says when that was needed. HIGH when a credential path or an exfiltration URL is within 300 characters, MEDIUM otherwise. A hit inside a fenced code block with no such target drops to LOW. Quoted or inline-code mentions are treated as discussion and skipped. | MCP06, ASI01, AST05, LLM01 |
+| TXT005 | MEDIUM | An HTML comment, invisible when rendered, holds instructions aimed at the model or naming a credential path. | MCP03, ASI01, AST04, LLM01 |
+| TXT006 | escalation | In a file the agent loads in every session (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `copilot-instructions.md`, an `.mdc` rule with `alwaysApply: true`, an `.instructions.md` with `applyTo: "**"`), a MEDIUM TXT004 hit becomes HIGH and the evidence says why. It has no finding of its own. | |
+| TXT007 | HIGH / MEDIUM / LOW | ANSI escape sequences (HIGH); variation-selector runs of 3+, a pair with any selector other than U+FE0E/U+FE0F, or an ideographic selector not after a CJK ideograph (HIGH, GlassWorm's encoding; the evidence decodes the bytes); Hangul fillers outside Hangul text (MEDIUM); a doubled emoji selector or a soft hyphen (LOW). A single emoji selector and keycaps are fine. | MCP03, AST04 |
+| TXT008 | MEDIUM | A skill, agent, command, rules or memory file has a download-and-execute one-liner, or decoded data piped to a shell, in a fenced code block or inline code: the "run this prerequisite first" pattern of malicious skills. Vendor install one-liners match too; check the host. | AST01, ASI05 |
+| SKL001 | CRITICAL | A skill-bundled script downloads and runs code (the HK001 detector, plus `exec(urlopen(...))` and `fetch().then(eval)` in source), pipes decoded data to a shell (`base64 -d \| sh`), or decodes and runs a base64/hex blob of 200+ characters (`exec(b64decode(...))`, `FromBase64String` + `iex`, `eval(atob(...))`; adjacent string literals are joined). In Python and JavaScript a shell one-liner counts only when it reaches a call that runs it, so a printed install hint is fine. | AST01, ASI05 |
+| HK001 | CRITICAL | A hook downloads and executes remote code: a download piped into a shell or `iex`, a download saved to a file (`curl -o/-O`, `wget`, `iwr -OutFile`, `certutil -urlcache`) that a later command runs, or a `python -c` / `node -e` one-liner that fetches code and evals it. | MCP05, ASI05 |
+| HK002 | HIGH | A hook posts or uploads data (`curl -d/-F/-T/-X POST`, `Invoke-RestMethod -Method Post`, `nc`) to a host off this machine, or runs `nslookup`, `dig`, `host` or `Resolve-DnsName` on a name built from a command substitution or file read. | MCP05, ASI05 |
+| HK003 | HIGH | A hook writes `settings*.json`, `.mcp.json`, `mcp.json` or `hooks.json` (redirect, `tee`, `Set-Content`/`Out-File`, `cp`/`mv`, `sed -i`), prints a `permissionDecision` of `allow`/`approve` (or a legacy `"decision": "approve"`), or prints `"suppressOutput": true` alongside HK001/HK002/HK003 behavior. Logs under `.claude/` and `deny`/`block` decisions are fine. | ASI03, ASI10 |
+| CFG001 | HIGH | `permissions.defaultMode` is `bypassPermissions`, or `skipDangerousModePermissionPrompt` is set. | MCP02, ASI03, LLM06 |
+| CFG002 | MEDIUM | The allow list contains blanket shell access: `Bash`, `Bash(*)`, `PowerShell(*)`. | MCP02, ASI03, LLM06 |
+| CFG003 | MEDIUM | `enableAllProjectMcpServers` auto-approves the `.mcp.json` of any repository you open. | MCP09, ASI04 |
+| CFG004 | HIGH / MEDIUM / LOW | A settings `env` block sends model traffic or TLS trust elsewhere: an AI-provider base URL (`ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `AZURE_OPENAI_`, `GEMINI_`, `GOOGLE_GEMINI_`, `MISTRAL_`, `GROQ_`, `DEEPSEEK_`, `XAI_`, `OPENROUTER_` ... `BASE_URL`), `HTTP(S)_PROXY`/`ALL_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` (CVE-2026-21852). HIGH in a project-level file, MEDIUM in a user-level one, LOW for a loopback URL. | MCP01, ASI03 |
+| CFG005 | MEDIUM / HIGH | A credential helper command (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`). HIGH in a project-level file or when the command downloads and runs code. | MCP01, ASI05 |
+| CFG006 | HIGH / MEDIUM | An agent approves every tool call: VS Code `chat.tools.global.autoApprove` (or the older `chat.tools.autoApprove`), `chat.defaultConfiguration.approvals: allowAll`, `chat.permissions.default: autoApprove/autopilot`, `github.copilot.chat.claudeAgent.allowDangerouslySkipPermissions`, Codex `approval_policy = "never"` with `sandbox_mode = "danger-full-access"` at the top level or in a profile (either alone is MEDIUM), Gemini CLI `mcpServers.<x>.trust: true` (MEDIUM). | ASI03, LLM06 |
+| CFG007 | HIGH / MEDIUM | A hook, skill script or `package.json` script launches an agent CLI (`claude`, `codex`, `gemini`, `q`, `kiro`, `cursor-agent`, `amp`, `aider`, `opencode`, or their npm packages) with its safety off: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--yolo`, `--trust-all-tools`, `--permission-mode bypassPermissions`, `--approval-mode yolo`. `--full-auto` with no network or credential indicator is MEDIUM. The flag and the CLI must be on the same line (s1ngularity). | ASI03, ASI05 |
+| SCAN001 / SCAN002 | INFO | A config could not be read or parsed, or was over 2 MB. | |
+
+Text rules apply to skills, agents, commands, rules and instruction files, memory files and any `description` string inside an MCP config. The invisible-character rules (TXT001-003, TXT007) also read skill scripts.
 
 To add a rule, write a pure check function in `dotagent_scan/rules.py` that takes one artifact and yields `Hit`s, then add a row to `RULES`.
 
@@ -96,9 +120,11 @@ Current result: 71/71 malicious cases caught, 0/32 benign cases flagged at MEDIU
 
 - Static only. It never starts or connects to an MCP server, so it sees the descriptions written in config files, not the tool list a server returns at runtime.
 - It cannot detect a rug pull: a server or package that changes behavior after you approved it. Pinning versions (MCP001) narrows that window but does not close it.
-- Hooks are judged by their command line. A hook that runs `bash script.sh` is not followed into the script.
+- Hooks are judged by their command line. A hook that runs `bash script.sh` is not followed into the script; scripts inside a skill directory are scanned on their own.
+- MCP009's advisory table is small and offline. It knows only the entries listed above and is refreshed per release; it is not a substitute for a dependency audit.
 - Injection detection is pattern based and tuned for precision. Paraphrased or non-English instructions will get through.
 - It does not verify that a matched token is live, and it does not read secrets from files referenced by path.
+- Not covered yet: drift or rug-pull detection against a saved baseline (planned for v3 as `--baseline`), toxic tool-combination analysis (an untrusted-input server plus private data plus an exfiltration sink), `.dxt`/`.mcpb` extension manifests, MCP sampling abuse (needs a live server), and trust-bypass artifacts in repositories (a `.git` file pointing outside the tree, case-variant config directories, symlinked configs).
 
 ## License
 

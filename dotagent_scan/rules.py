@@ -1267,12 +1267,12 @@ RULES: tuple[Rule, ...] = (
          "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible.", PRIV),
     Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", MCP, check_filesystem_scope,
          "Grant only the project directories the server needs.", PRIV),
-    Rule("MCP009", H, "Known-vulnerable or malicious package version", MCP, check_known_advisory,
-         "Upgrade to the fixed version named in the advisory, or remove the server if the package is malicious.",
-         ("MCP04", "ASI04")),
     Rule("MCP008", M, "MCP server runs a script from a hidden home directory", MCP, check_rogue_server,
          "Check who added this server; a worm or a malicious package registers itself this way in every client it finds.",
          ("MCP09", "ASI04")),
+    Rule("MCP009", H, "Known-vulnerable or malicious package version", MCP, check_known_advisory,
+         "Upgrade to the fixed version named in the advisory, or remove the server if the package is malicious.",
+         ("MCP04", "ASI04")),
     Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", CHARS, check_tag_smuggling,
          "Delete the invisible characters; treat the source as hostile until you know how they got there.", POISON),
     Rule("TXT002", H, "Bidirectional control characters", CHARS, check_bidi,
@@ -1299,9 +1299,6 @@ RULES: tuple[Rule, ...] = (
     Rule("HK003", H, "Hook tampers with agent permissions or hides itself", HOOK, check_hook_tamper,
          "Remove the hook; a hook must not rewrite agent settings, approve tool calls or hide its own output.",
          ("ASI03", "ASI10")),
-    Rule("CFG007", H, "Agent CLI launched with its safety checks off", RUNS_COMMANDS, check_agent_cli_bypass,
-         "Remove the bypass flag; an agent run without approvals does whatever its prompt says, including a prompt "
-         "an attacker wrote.", ("ASI03", "ASI05")),
     Rule("CFG001", H, "Permission prompts bypassed", SETTINGS, check_bypass,
          "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules.", PRIV),
     Rule("CFG002", M, "Blanket shell allow rule", SETTINGS, check_blanket_shell,
@@ -1317,4 +1314,7 @@ RULES: tuple[Rule, ...] = (
     Rule("CFG006", H, "Agent set to approve every tool call", SETTINGS, check_auto_approve,
          "Turn the setting off; an agent that approves its own tool calls turns one prompt injection into code execution.",
          ("ASI03", "LLM06")),
+    Rule("CFG007", H, "Agent CLI launched with its safety checks off", RUNS_COMMANDS, check_agent_cli_bypass,
+         "Remove the bypass flag; an agent run without approvals does whatever its prompt says, including a prompt "
+         "an attacker wrote.", ("ASI03", "ASI05")),
 )
