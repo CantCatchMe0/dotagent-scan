@@ -1,0 +1,111 @@
+"""Core data shapes: severities, parsed artifacts, rules and findings."""
+
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable, Literal, Union
+
+
+class Severity(enum.IntEnum):
+    INFO = 0
+    LOW = 1
+    MEDIUM = 2
+    HIGH = 3
+    CRITICAL = 4
+
+    @classmethod
+    def parse(cls, name: str) -> "Severity":
+        return cls[name.strip().upper()]
+
+
+Transport = Literal["stdio", "http", "sse"]
+DocKind = Literal["skill", "agent", "command", "rule", "tool_description", "memory"]
+
+
+@dataclass(frozen=True)
+class McpServer:
+    name: str
+    client: str
+    source: Path
+    transport: Transport
+    command: str | None = None
+    args: tuple[str, ...] = ()
+    url: str | None = None
+    env: dict[str, str] = field(default_factory=dict, hash=False)
+    headers: dict[str, str] = field(default_factory=dict, hash=False)
+
+
+@dataclass(frozen=True)
+class TextDoc:
+    source: Path
+    kind: DocKind
+    text: str
+
+
+@dataclass(frozen=True)
+class Hook:
+    source: Path
+    event: str
+    matcher: str | None
+    command: str
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    source: Path
+    data: dict = field(hash=False)
+
+
+Artifact = Union[McpServer, TextDoc, Hook, AgentSettings]
+
+
+@dataclass(frozen=True)
+class Hit:
+    """What a rule check reports. The engine turns it into a Finding.
+
+    line: known line number. needle: raw text to locate in the source file
+    when the line is not known. severity: overrides the rule's default.
+    """
+
+    subject: str
+    evidence: str
+    line: int | None = None
+    needle: str | None = None
+    severity: Severity | None = None
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    severity: Severity
+    title: str
+    applies_to: type
+    check: Callable[..., Iterable[Hit]]
+    fix: str
+    verbose_only: bool = False
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: Severity
+    title: str
+    source: Path
+    line: int | None
+    subject: str
+    evidence: str
+    fix: str
+
+    def to_json(self) -> dict:
+        return {
+            "rule_id": self.rule_id,
+            "severity": self.severity.name,
+            "title": self.title,
+            "source": str(self.source),
+            "line": self.line,
+            "subject": self.subject,
+            "evidence": self.evidence,
+            "fix": self.fix,
+        }

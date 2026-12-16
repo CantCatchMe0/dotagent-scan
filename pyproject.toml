@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dotagent-scan"
+version = "0.1.0"
+description = "Offline static security scanner for local AI-agent configs: MCP servers, skills, hooks, permissions."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["security", "mcp", "ai-agents", "prompt-injection", "claude-code", "cursor", "scanner"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/CantCatchMe0/dotagent-scan"
+Issues = "https://github.com/CantCatchMe0/dotagent-scan/issues"
+
+[project.scripts]
+dotagent-scan = "dotagent_scan.cli:main"
+
+[tool.setuptools]
+packages = ["dotagent_scan"]
