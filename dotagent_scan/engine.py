@@ -16,7 +16,8 @@ from .rules import RULES
 
 RULES_BY_TYPE: dict[type, list[Rule]] = defaultdict(list)
 for _rule in RULES:
-    RULES_BY_TYPE[_rule.applies_to].append(_rule)
+    for _type in _rule.applies_to:
+        RULES_BY_TYPE[_type].append(_rule)
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ def _finding(rule: Rule, artifact, hit: Hit, locator: _Locator) -> Finding:
         subject=escape_invisible(hit.subject)[:120],
         evidence=sanitize(hit.evidence),
         fix=rule.fix,
+        refs=rule.refs,
     )
 
 

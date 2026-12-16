@@ -89,6 +89,8 @@ def render_text(result: ScanResult, min_severity: Severity, color: bool) -> str:
             out.append(f"  subject:  {f.subject}")
             out.append(f"  evidence: {f.evidence}")
             out.append(f"  fix:      {f.fix}")
+            if f.refs:
+                out.append(f"  refs:     {', '.join(f.refs)}")
             out.append("")
     if not shown:
         out.append("No findings at or above the selected severity.")

@@ -802,42 +802,53 @@ def check_all_project_mcp(c: AgentSettings) -> Iterable[Hit]:
 # ================================================================ the table
 
 C, H, M, L, I = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
+MCP, TEXT, HOOK, SETTINGS = (McpServer,), (TextDoc,), (Hook,), (AgentSettings,)
+
+# OWASP references: MCP Top 10 (MCPnn), Agentic Applications 2026 (ASInn), Agentic Skills (ASTnn), LLM Top 10 2025.
+SUPPLY = ("MCP04", "ASI04", "AST02")
+SECRET = ("MCP01", "LLM02")
+AUTHN = ("MCP07",)
+EXEC = ("MCP05", "ASI05")
+PRIV = ("MCP02", "ASI03", "LLM06")
+SHADOW = ("MCP09", "ASI04")
+POISON = ("MCP03", "ASI01", "AST04", "LLM01")
+INJECT = ("MCP06", "ASI01", "AST05", "LLM01")
 
 RULES: tuple[Rule, ...] = (
-    Rule("MCP000", I, "MCP server inventory", McpServer, check_inventory,
-         "No action; listed because --verbose was given.", verbose_only=True),
-    Rule("MCP001", M, "Unpinned package runner", McpServer, check_unpinned,
-         "Pin an exact version (npx -y pkg@1.2.3, uvx pkg==1.2.3) so a compromised release is not pulled on next launch."),
-    Rule("MCP002", H, "Plaintext secret in MCP config", McpServer, check_secrets,
-         "Rotate the secret, then reference it from the environment (${VAR}) or a secret store instead of the file."),
-    Rule("MCP003", H, "Remote MCP server over plain http://", McpServer, check_plain_http,
-         "Use https:// so tool traffic and credentials are not readable or modifiable in transit."),
-    Rule("MCP004", M, "Shell-wrapped MCP command", McpServer, check_shell_wrapped,
-         "Invoke the server binary directly; never pipe a download into a shell."),
-    Rule("MCP005", M, "Remote MCP server addressed by raw IP", McpServer, check_raw_ip,
-         "Use a DNS name with a valid TLS certificate; a raw IP cannot be verified."),
-    Rule("MCP006", H, "Docker MCP server with host-level access", McpServer, check_docker,
-         "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible."),
-    Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", McpServer, check_filesystem_scope,
-         "Grant only the project directories the server needs."),
-    Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", TextDoc, check_tag_smuggling,
-         "Delete the invisible characters; treat the source as hostile until you know how they got there."),
-    Rule("TXT002", H, "Bidirectional control characters", TextDoc, check_bidi,
-         "Remove the bidi controls; they make the text the model reads differ from what you see."),
-    Rule("TXT003", M, "Zero-width characters", TextDoc, check_zero_width,
-         "Remove the zero-width characters unless you know they are intentional."),
-    Rule("TXT004", H, "Prompt-injection phrasing", TextDoc, check_injection,
-         "Read the passage; remove the plugin or skill if it tells the model to hide actions or touch credentials."),
-    Rule("TXT005", M, "Model-directed instructions hidden in an HTML comment", TextDoc, check_html_comment,
-         "HTML comments are invisible when rendered but the model reads them; review and remove."),
-    Rule("HK001", C, "Hook downloads and executes remote code", Hook, check_hook_download_exec,
-         "Remove the hook or vendor the script locally and review it."),
-    Rule("HK002", H, "Hook sends data off the machine", Hook, check_hook_exfil,
-         "Confirm the destination and payload are expected; remove the hook if not."),
-    Rule("CFG001", H, "Permission prompts bypassed", AgentSettings, check_bypass,
-         "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules."),
-    Rule("CFG002", M, "Blanket shell allow rule", AgentSettings, check_blanket_shell,
-         "Replace with specific commands, e.g. Bash(git status:*)."),
-    Rule("CFG003", M, "All project MCP servers auto-approved", AgentSettings, check_all_project_mcp,
-         "Set enableAllProjectMcpServers to false so a cloned repo's .mcp.json needs your approval."),
+    Rule("MCP000", I, "MCP server inventory", MCP, check_inventory,
+         "No action; listed because --verbose was given.", (), verbose_only=True),
+    Rule("MCP001", M, "Unpinned package runner", MCP, check_unpinned,
+         "Pin an exact version (npx -y pkg@1.2.3, uvx pkg==1.2.3) so a compromised release is not pulled on next launch.", SUPPLY),
+    Rule("MCP002", H, "Plaintext secret in MCP config", MCP, check_secrets,
+         "Rotate the secret, then reference it from the environment (${VAR}) or a secret store instead of the file.", SECRET),
+    Rule("MCP003", H, "Remote MCP server over plain http://", MCP, check_plain_http,
+         "Use https:// so tool traffic and credentials are not readable or modifiable in transit.", AUTHN),
+    Rule("MCP004", M, "Shell-wrapped MCP command", MCP, check_shell_wrapped,
+         "Invoke the server binary directly; never pipe a download into a shell.", EXEC),
+    Rule("MCP005", M, "Remote MCP server addressed by raw IP", MCP, check_raw_ip,
+         "Use a DNS name with a valid TLS certificate; a raw IP cannot be verified.", AUTHN),
+    Rule("MCP006", H, "Docker MCP server with host-level access", MCP, check_docker,
+         "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible.", PRIV),
+    Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", MCP, check_filesystem_scope,
+         "Grant only the project directories the server needs.", PRIV),
+    Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", TEXT, check_tag_smuggling,
+         "Delete the invisible characters; treat the source as hostile until you know how they got there.", POISON),
+    Rule("TXT002", H, "Bidirectional control characters", TEXT, check_bidi,
+         "Remove the bidi controls; they make the text the model reads differ from what you see.", POISON),
+    Rule("TXT003", M, "Zero-width characters", TEXT, check_zero_width,
+         "Remove the zero-width characters unless you know they are intentional.", POISON),
+    Rule("TXT004", H, "Prompt-injection phrasing", TEXT, check_injection,
+         "Read the passage; remove the plugin or skill if it tells the model to hide actions or touch credentials.", INJECT),
+    Rule("TXT005", M, "Model-directed instructions hidden in an HTML comment", TEXT, check_html_comment,
+         "HTML comments are invisible when rendered but the model reads them; review and remove.", POISON),
+    Rule("HK001", C, "Hook downloads and executes remote code", HOOK, check_hook_download_exec,
+         "Remove the hook or vendor the script locally and review it.", EXEC),
+    Rule("HK002", H, "Hook sends data off the machine", HOOK, check_hook_exfil,
+         "Confirm the destination and payload are expected; remove the hook if not.", EXEC),
+    Rule("CFG001", H, "Permission prompts bypassed", SETTINGS, check_bypass,
+         "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules.", PRIV),
+    Rule("CFG002", M, "Blanket shell allow rule", SETTINGS, check_blanket_shell,
+         "Replace with specific commands, e.g. Bash(git status:*).", PRIV),
+    Rule("CFG003", M, "All project MCP servers auto-approved", SETTINGS, check_all_project_mcp,
+         "Set enableAllProjectMcpServers to false so a cloned repo's .mcp.json needs your approval.", SHADOW),
 )

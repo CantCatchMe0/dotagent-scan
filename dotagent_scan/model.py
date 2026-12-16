@@ -81,9 +81,10 @@ class Rule:
     id: str
     severity: Severity
     title: str
-    applies_to: type
+    applies_to: tuple[type, ...]
     check: Callable[..., Iterable[Hit]]
     fix: str
+    refs: tuple[str, ...]
     verbose_only: bool = False
 
 
@@ -97,6 +98,7 @@ class Finding:
     subject: str
     evidence: str
     fix: str
+    refs: tuple[str, ...] = ()
 
     def to_json(self) -> dict:
         return {
@@ -108,4 +110,5 @@ class Finding:
             "subject": self.subject,
             "evidence": self.evidence,
             "fix": self.fix,
+            "refs": list(self.refs),
         }

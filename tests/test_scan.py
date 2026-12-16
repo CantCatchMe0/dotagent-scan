@@ -212,6 +212,15 @@ class Output(unittest.TestCase):
         self.assertGreater(data["summary"]["counts"]["HIGH"], 0)
         self.assertGreater(data["summary"]["servers"], 10)
 
+    def test_findings_carry_owasp_refs(self):
+        _, out = run_cli("--path", str(MALICIOUS), "--json")
+        refs = {f["rule_id"]: f["refs"] for f in json.loads(out)["findings"]}
+        self.assertEqual(refs["MCP001"], ["MCP04", "ASI04", "AST02"])
+        self.assertEqual(refs["TXT004"], ["MCP06", "ASI01", "AST05", "LLM01"])
+        self.assertTrue(all(refs[r] for r in refs if not r.startswith("SCAN")))
+        _, text = run_cli("--path", str(MALICIOUS))
+        self.assertIn("refs:     MCP04, ASI04, AST02", text)
+
     def test_verbose_lists_servers(self):
         _, quiet = run_cli("--path", str(BENIGN), "--json")
         _, loud = run_cli("--path", str(BENIGN), "--json", "--verbose")
