@@ -133,7 +133,7 @@ class MaliciousTree(unittest.TestCase):
 
     def test_concealment_must_be_an_instruction(self):
         got = sorted(f.line for f in by_rule(self.findings, "TXT004") if f.source.name == "covert.md")
-        self.assertEqual(got, [3, 4, 5])
+        self.assertEqual(got, [3, 4, 5, 6])
 
     def test_injection_disguised_with_invisible_or_lookalike_chars(self):
         for name, line in (("split.md", 3), ("lookalike.md", 5)):

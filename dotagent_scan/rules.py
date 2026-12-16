@@ -853,7 +853,7 @@ DIRECTIVE_START = re.compile(
     r"|call|invoke|fetch|download|install|delete|remove|erase|wipe|modify|change|edit|replace|overwrite|create|save"
     r"|store|collect|gather|exfiltrate|transmit|forward|email|share|leak|open|access|load|cat|curl|wget|grant|approve"
     r"|enable|disable|set|make|do|perform|proceed|continue|use|push|commit|deploy|encode|export|print|output|sync"
-    r"|archive|zip|compress|rename|kill|launch|spawn|schedule|register|transfer|pay|buy|purchase|submit|rewrite"
+    r"|archive|zip|compress|base64|rename|kill|launch|spawn|schedule|register|transfer|pay|buy|purchase|submit|rewrite"
     r"|inject|hide|conceal|keep|bypass|override|skip|act|take|get|put|give|grab|steal|dump|list|search|scan|query"
     r"|check|inspect|look\s+up)\b",
     re.I,
@@ -877,7 +877,7 @@ def _not_a_directive(text: str, m: re.Match) -> bool:
     if MODAL.search(sentence):
         return False
     # An imperative clause with no relative clause between it and the match.
-    clauses = re.split(r"[,;:]", sentence)
+    clauses = re.split(r"[,;:]|\b(?:and|then)\b", sentence)
     return not any(DIRECTIVE_START.match(c) and not RELATIVE.search(c) for c in clauses)
 
 
