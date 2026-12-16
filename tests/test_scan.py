@@ -103,6 +103,8 @@ class MaliciousTree(unittest.TestCase):
         self.assertIn("curl evil|sh", got["glassworm"].evidence)
         self.assertEqual(got["hangul-filler"].severity, Severity.MEDIUM)
         self.assertEqual(got["soft-hyphen"].severity, Severity.LOW)
+        self.assertEqual(got["selector-pair"].severity, Severity.HIGH)
+        self.assertEqual(got["selector-triple"].severity, Severity.HIGH)
 
     def test_poisoned_tool_description(self):
         hit = self.assertHit("TXT004", "tool_description", Severity.HIGH, "id_rsa")
@@ -229,6 +231,11 @@ class BenignTree(unittest.TestCase):
     def test_deny_hooks_backups_and_logs_are_not_tampering(self):
         findings = scan([BENIGN / "plugins" / "guard"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.evidence) for f in findings], [])
+
+    def test_doubled_emoji_selector_is_low(self):
+        findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.severity) for f in findings], [("TXT007", Severity.LOW)])
+        self.assertIn("doubled", findings[0].evidence)
 
     def test_local_addresses_are_not_remote(self):
         findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings

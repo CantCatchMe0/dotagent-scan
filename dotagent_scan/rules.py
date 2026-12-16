@@ -599,14 +599,22 @@ def _selector_bytes(run: str) -> bytes:
     return bytes(ord(c) - 0xFE00 if ord(c) <= 0xFE0F else ord(c) - 0xE0100 + 16 for c in run)
 
 
-def _hidden_selectors(text: str) -> list[re.Match]:
-    """Variation-selector runs that cannot be an emoji or ideograph variant."""
-    hits = []
+def _selector_runs(text: str) -> tuple[list[re.Match], list[re.Match]]:
+    """(hidden, doubled) variation-selector runs.
+
+    hidden: a run that cannot be an emoji or ideograph variant (3+ selectors, a pair that is not just
+    FE0E/FE0F, or an ideographic selector not after a CJK ideograph). doubled: FE0E/FE0F twice, which
+    copy-paste leaves behind. A single selector is a normal variant.
+    """
+    hidden, doubled = [], []
     for m in VARIATION_RUN.finditer(text):
+        run = m.group()
         prev = text[m.start() - 1] if m.start() else ""
-        if len(m.group()) >= 2 or (ord(m.group()) >= 0xE0100 and not (prev and _cjk_ideograph(prev))):
-            hits.append(m)
-    return hits
+        if len(run) == 2 and set(run) <= {"\ufe0e", "\ufe0f"}:
+            doubled.append(m)
+        elif len(run) >= 2 or (ord(run) >= 0xE0100 and not (prev and _cjk_ideograph(prev))):
+            hidden.append(m)
+    return hidden, doubled
 
 
 def check_wide_invisible(d: TextDoc) -> Iterable[Hit]:
@@ -614,13 +622,17 @@ def check_wide_invisible(d: TextDoc) -> Iterable[Hit]:
     ansi = list(ANSI_ESCAPE.finditer(text))
     if ansi:
         yield Hit(d.kind, f"{len(ansi)} ANSI escape sequence(s), first: {ansi[0].group()}", line=_line(text, ansi[0].start()))
-    runs = _hidden_selectors(text)
+    runs, doubled = _selector_runs(text)
     if runs:
         data = _selector_bytes(runs[0].group())
         decoded = data[:40].decode("ascii", errors="replace") if all(32 <= b < 127 for b in data[:40]) else data[:16].hex(" ")
         total = sum(len(m.group()) for m in runs)
         yield Hit(d.kind, f"{total} variation selector(s) in {len(runs)} run(s); first run decodes to: {decoded}",
                   line=_line(text, runs[0].start()))
+    if doubled:
+        first = doubled[0].start()
+        yield Hit(d.kind, f"{len(doubled)} doubled emoji variation selector(s), first near: {_context(text, first)}",
+                  line=_line(text, first), severity=Severity.LOW)
     fillers = [m.start() for m in HANGUL_FILLER.finditer(text)
                if not any(0 <= j < len(text) and _hangul(text[j]) for j in (m.start() - 1, m.start() + 1))]
     if fillers:
