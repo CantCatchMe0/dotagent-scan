@@ -7,8 +7,8 @@ name = "dotagent-scan"
 version = "0.1.0"
 description = "Offline static security scanner for local AI-agent configs: MCP servers, skills, hooks, permissions."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = []
 keywords = ["security", "mcp", "ai-agents", "prompt-injection", "claude-code", "cursor", "scanner"]

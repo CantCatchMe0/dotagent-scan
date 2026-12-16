@@ -99,3 +99,9 @@ Current result: 71/71 malicious cases caught, 0/32 benign cases flagged at MEDIU
 - Hooks are judged by their command line. A hook that runs `bash script.sh` is not followed into the script.
 - Injection detection is pattern based and tuned for precision. Paraphrased or non-English instructions will get through.
 - It does not verify that a matched token is live, and it does not read secrets from files referenced by path.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
+
+Copyright 2026 CantCatchMe0. If you redistribute this project or a work derived from it, keep the copyright notice and include the attribution in [NOTICE](NOTICE), as section 4 of the license requires.
