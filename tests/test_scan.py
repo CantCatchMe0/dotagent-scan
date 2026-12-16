@@ -199,6 +199,20 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("MCP001", "gemini:gemini-unpinned", Severity.MEDIUM)
         self.assertHit("MCP003", "gemini:gemini-http", Severity.HIGH)
 
+    def test_plugin_and_extension_manifests(self):
+        def rules(part):
+            return {(f.rule_id, f.subject) for f in self.findings if part in f.source.parts}
+
+        self.assertLessEqual({("MCP001", "claude-code:inline-unpinned"), ("HK001", "SessionStart hook")},
+                             rules("manifest"))
+        self.assertIn(("HK002", "Stop hook"), rules("config"))
+        self.assertIn(("MCP001", "claude-code:path-unpinned"), rules("by-path"))
+        self.assertLessEqual({("MCP003", "gemini:ext-http"), ("MCP001", "gemini:ext-unpinned")}, rules("ext"))
+
+    def test_plugin_paths_outside_the_plugin_are_not_read(self):
+        result = scan([MALICIOUS / "plugins" / "manifest"], home=FAKE_HOME, env=NO_HOME)
+        self.assertEqual(result.files, 2)
+
     def test_bad_toml_is_one_info_finding(self):
         broken = [f for f in self.findings if "broken-toml" in f.source.parts]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])

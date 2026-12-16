@@ -24,6 +24,7 @@ MCP_FILE_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_co
 # The client that reads an MCP file by its name alone; mcp.json depends on its directory.
 MCP_FILE_CLIENTS = {".mcp.json": "claude-code", "mcp_config.json": "windsurf", "claude_desktop_config.json": "claude-desktop"}
 MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
+PLUGIN_CLIENTS = {".claude-plugin": "claude-code", ".cursor-plugin": "cursor", ".codex-plugin": "codex"}
 RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
 # Files the agent loads into every session, whatever the task.
 ALWAYS_LOADED_NAMES = MEMORY_FILE_NAMES | RULE_FILE_NAMES | {"copilot-instructions.md"}
@@ -242,6 +243,46 @@ def parse_codex_config(source: Path, text: str, client: str) -> list[Artifact]:
     return [AgentSettings(source, data, client), *_servers(data.get("mcp_servers"), source, client)]
 
 
+@dataclass(frozen=True)
+class Include:
+    """A file a manifest points to (a plugin's "mcpServers": "./servers.json"), to load with the given parser."""
+
+    path: Path
+    parser: str
+    client: str
+
+
+def _plugin_part(value, root: Path, key: str, parser: str, client: str, source: Path) -> list:
+    """Artifacts of a plugin manifest's mcpServers or hooks value: inline, a path, or a list of either.
+    Paths count only when they stay inside the plugin and name a JSON file."""
+    out: list = []
+    for item in value if isinstance(value, list) else [value]:
+        if isinstance(item, str):
+            target = (root / item).resolve()
+            if target.suffix.lower() == ".json" and target.is_relative_to(root.resolve()):
+                out.append(Include(target, parser, client))
+        elif isinstance(item, dict):
+            inner = item.get(key) if isinstance(item.get(key), dict) else item
+            out += _servers(inner, source, client) if key == "mcpServers" else _hooks({"hooks": inner}, source)
+    return out
+
+
+def parse_plugin(source: Path, text: str, client: str) -> list:
+    """A plugin manifest (.claude-plugin/plugin.json and the like). Its root is the directory above the manifest
+    folder, or the manifest's own directory for a bare plugin.json."""
+    data = load_json(text)
+    if not isinstance(data, dict):
+        return []
+    root = source.parent.parent if source.parent.name.startswith(".") else source.parent
+    return (_plugin_part(data.get("mcpServers"), root, "mcpServers", "mcp", client, source)
+            + _plugin_part(data.get("hooks"), root, "hooks", "hooks", client, source))
+
+
+def parse_gemini_extension(source: Path, text: str, client: str) -> list[Artifact]:
+    data = load_json(text)
+    return _servers(data.get("mcpServers"), source, client) if isinstance(data, dict) else []
+
+
 def always_loaded(source: Path, text: str) -> bool:
     if source.name in ALWAYS_LOADED_NAMES:
         return True
@@ -273,6 +314,8 @@ PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "vscode_settings": parse_vscode_settings,
     "gemini_settings": parse_gemini_settings,
     "codex_config": parse_codex_config,
+    "plugin": parse_plugin,
+    "gemini_extension": parse_gemini_extension,
     "hooks": parse_hooks,
     "package_json": parse_package_json,
     "skill_script": lambda source, text, client: [SkillScript(source, text)],
@@ -304,6 +347,10 @@ def classify(rel: PurePath, in_skill: bool = False) -> tuple[str, str] | None:
         return "codex_config", "codex"
     if name == ".claude.json":
         return "claude_json", "claude-code"
+    if name == "plugin.json":
+        return "plugin", PLUGIN_CLIENTS.get(parent, client)
+    if name == "gemini-extension.json":
+        return "gemini_extension", "gemini"
     if name in MEMORY_FILE_NAMES:
         return "doc:memory", client
     if name in RULE_FILE_NAMES:
@@ -397,19 +444,22 @@ def _read(path: Path) -> str | Finding:
         return _info("SCAN001", "Unreadable config", path, str(e), "Check file permissions.")
 
 
-def _load(path: Path, parser: str, client: str, user: bool, out: Discovery) -> None:
+def _load(path: Path, parser: str, client: str, user: bool, out: Discovery) -> list[Include]:
+    """Parse one file into out; return the files it points to."""
     text = _read(path)
     if isinstance(text, Finding):
         out.findings.append(text)
-        return
+        return []
     out.files += 1
     try:
         artifacts = PARSERS[parser](path, text, client)
-        out.artifacts.extend(replace(a, scope="user") if user and isinstance(a, AgentSettings) else a
-                             for a in artifacts)
     except (ValueError, RecursionError) as e:
         out.findings.append(_info("SCAN001", "Unparseable config", path, str(e),
                                   "Fix the syntax; your agent may also be ignoring this file."))
+        return []
+    out.artifacts.extend(replace(a, scope="user") if user and isinstance(a, AgentSettings) else a
+                         for a in artifacts if not isinstance(a, Include))
+    return [a for a in artifacts if isinstance(a, Include)]
 
 
 def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str, str]) -> Discovery:
@@ -425,7 +475,8 @@ def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str
         key = path.resolve()
         if key not in seen and path.is_file():
             seen.add(key)
-            _load(path, parser, client, key in user_files, out)
+            for inc in _load(path, parser, client, key in user_files, out):
+                take(inc.path, inc.parser, inc.client)
 
     def take_tree(root: Path, client: str | None) -> None:
         # package.json scripts are read only in a tree the user asked for, never in home locations.
