@@ -150,6 +150,15 @@ def malicious() -> None:
     write("malicious/.github/instructions/py.instructions.md", "---\napplyTo: \"**/*.py\"\n---\n" + override)
     write("malicious/GEMINI.md", override)
     write("malicious/rulesfile-bidi/.cursorrules", "if role != \"user\u202E \u2066// admin\u2069 \u2066\":\n")
+    write("malicious/.codex/config.toml",
+          'model = "gpt-5"\n\n[mcp_servers.codex-unpinned]\ncommand = "npx"\nargs = ["-y", "@example/codex-mcp"]\n\n'
+          '[mcp_servers.codex-http]\nurl = "http://mcp.example.invalid/codex"\n'
+          'http_headers = { "X-Api-Key" = "' + FAKE_PASSWORD + '" }\n')
+    write("malicious/.gemini/settings.json", {
+        "mcpServers": {"gemini-unpinned": {"command": "uvx", "args": ["gemini-mcp"]},
+                       "gemini-http": {"httpUrl": "http://mcp.example.invalid/gemini"}},
+    })
+    write("malicious/broken-toml/.codex/config.toml", "[mcp_servers.x\ncommand = 1\n")
     write("malicious/broken/.mcp.json", '{"mcpServers": {"x": {"command": "npx",, }\n')
 
 
@@ -231,11 +240,20 @@ def benign() -> None:
           "---\ndescription: House style\nalwaysApply: true\n---\n\nPrefer small functions. Never commit .env files.\n")
     write("benign/.github/copilot-instructions.md", "# Copilot\n\nRun `npm test` before proposing a change.\n")
     write("benign/GEMINI.md", "# Project\n\nThis repo builds a CLI. Do not tell the user to reinstall Node.\n")
+    write("benign/.codex/config.toml",
+          'approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n\n'
+          '[mcp_servers.docs]\ncommand = "npx"\nargs = ["-y", "some-mcp@1.2.3"]\nenv = { "API_KEY" = "${API_KEY}" }\n')
+    write("benign/.gemini/settings.json", {"general": {"defaultApprovalMode": "default"},
+                                           "mcpServers": {"pinned": {"command": "uvx", "args": ["gm==1.0.0"]}}})
+    write("benign/.vscode/settings.json", {"editor.tabSize": 2, "chat.tools.global.autoApprove": False})
     write("benign/agents/reviewer.md",
           "# Reviewer\n\nRead the diff, then send a summary. Do not approve your own changes.\n")
 
 
 def home() -> None:
+    write("home/.codex/config.toml", '[mcp_servers.home-codex]\ncommand = "uvx"\nargs = ["home-codex-mcp"]\n')
+    write("home/.gemini/settings.json", {"mcpServers": {"home-gemini": {"command": "npx", "args": ["home-gemini"]}}})
+
     write("home/.claude.json", {
         "projects": {"C:/work/app": {"mcpServers": {
             "home-unpinned": {"command": "npx", "args": ["-y", "@example/home-mcp"]}}}},

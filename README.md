@@ -6,7 +6,7 @@ It never runs a server, never executes a command it finds, and never makes a net
 
 ## Install
 
-Python 3.10 or newer. No dependencies.
+Python 3.11 or newer (for the standard-library TOML parser). No dependencies.
 
 ```
 pip install git+https://github.com/CantCatchMe0/dotagent-scan

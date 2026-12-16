@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
+import tomllib
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping
 
@@ -152,7 +153,7 @@ def _servers(mapping, source: Path, client: str) -> list[Artifact]:
                 args=tuple(str(a) for a in args),
                 url=url,
                 env=_strs(spec.get("env") or spec.get("environment")),
-                headers=_strs(spec.get("headers")),
+                headers=_strs(spec.get("headers") or spec.get("http_headers")),
             )
         )
         out.extend(TextDoc(source, "tool_description", d) for d in _descriptions(spec))
@@ -219,7 +220,19 @@ def parse_vscode_settings(source: Path, text: str, client: str) -> list[Artifact
         return []
     mcp = data.get("mcp")
     nested = mcp.get("servers") if isinstance(mcp, dict) else None
-    return _servers(nested or data.get("mcp.servers"), source, client)
+    return [AgentSettings(source, data, client), *_servers(nested or data.get("mcp.servers"), source, client)]
+
+
+def parse_gemini_settings(source: Path, text: str, client: str) -> list[Artifact]:
+    data = load_json(text)
+    if not isinstance(data, dict):
+        return []
+    return [AgentSettings(source, data, client), *_servers(data.get("mcpServers"), source, client)]
+
+
+def parse_codex_config(source: Path, text: str, client: str) -> list[Artifact]:
+    data = tomllib.loads(text)
+    return [AgentSettings(source, data, client), *_servers(data.get("mcp_servers"), source, client)]
 
 
 def always_loaded(source: Path, text: str) -> bool:
@@ -238,6 +251,8 @@ PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "claude_json": parse_claude_json,
     "claude_settings": parse_claude_settings,
     "vscode_settings": parse_vscode_settings,
+    "gemini_settings": parse_gemini_settings,
+    "codex_config": parse_codex_config,
     "hooks": parse_hooks,
     **{f"doc:{kind}": _doc(kind) for kind in DOC_DIRS.values()},
 }
@@ -258,6 +273,12 @@ def classify(rel: PurePath) -> tuple[str, str] | None:
         return "hooks", client
     if name in ("settings.json", "settings.local.json") and parent == ".claude":
         return "claude_settings", "claude-code"
+    if name == "settings.json" and parent == ".vscode":
+        return "vscode_settings", "vscode"
+    if name == "settings.json" and parent == ".gemini":
+        return "gemini_settings", "gemini"
+    if name == "config.toml" and parent == ".codex":
+        return "codex_config", "codex"
     if name == ".claude.json":
         return "claude_json", "claude-code"
     if name in MEMORY_FILE_NAMES:
@@ -304,6 +325,10 @@ def home_targets(home: Path, env: Mapping[str, str]) -> tuple[list[tuple[Path, s
         (mac / "Code" / "User" / "mcp.json", "mcp", "vscode"),
         (mac / "Code" / "User" / "settings.json", "vscode_settings", "vscode"),
         (home / ".codeium" / "windsurf" / "mcp_config.json", "mcp", "windsurf"),
+        (home / ".codex" / "config.toml", "codex_config", "codex"),
+        (home / ".codex" / "AGENTS.md", "doc:memory", "codex"),
+        (home / ".gemini" / "settings.json", "gemini_settings", "gemini"),
+        (home / ".gemini" / "GEMINI.md", "doc:memory", "gemini"),
     ]
     trees = [(claude / d, "claude-code") for d in ("agents", "commands", "rules", "skills")]
     trees.append((claude / "plugins" / "cache", "claude-plugin"))
@@ -331,14 +356,16 @@ def _read(path: Path) -> str | Finding:
         return _info("SCAN001", "Unreadable config", path, str(e), "Check file permissions.")
 
 
-def _load(path: Path, parser: str, client: str, out: Discovery) -> None:
+def _load(path: Path, parser: str, client: str, user: bool, out: Discovery) -> None:
     text = _read(path)
     if isinstance(text, Finding):
         out.findings.append(text)
         return
     out.files += 1
     try:
-        out.artifacts.extend(PARSERS[parser](path, text, client))
+        artifacts = PARSERS[parser](path, text, client)
+        out.artifacts.extend(replace(a, scope="user") if user and isinstance(a, AgentSettings) else a
+                             for a in artifacts)
     except (ValueError, RecursionError) as e:
         out.findings.append(_info("SCAN001", "Unparseable config", path, str(e),
                                   "Fix the syntax; your agent may also be ignoring this file."))
@@ -347,12 +374,14 @@ def _load(path: Path, parser: str, client: str, out: Discovery) -> None:
 def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str, str]) -> Discovery:
     out = Discovery()
     seen: set[Path] = set()
+    files, trees = home_targets(home, env)
+    user_files = {p.resolve() for p, _, _ in files}
 
     def take(path: Path, parser: str, client: str) -> None:
         key = path.resolve()
         if key not in seen and path.is_file():
             seen.add(key)
-            _load(path, parser, client, out)
+            _load(path, parser, client, key in user_files, out)
 
     def take_tree(root: Path, client: str | None) -> None:
         if not root.is_dir():
@@ -367,7 +396,6 @@ def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str
                 take(path, hit[0], client or hit[1])
 
     if include_home or not paths:
-        files, trees = home_targets(home, env)
         for path, parser, client in files:
             take(path, parser, client)
         for root, client in trees:

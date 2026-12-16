@@ -56,10 +56,19 @@ class Hook:
     command: str
 
 
+Scope = Literal["user", "project"]
+
+
 @dataclass(frozen=True)
 class AgentSettings:
+    """An agent's settings file. scope is "user" for the files in the home
+    locations and "project" for one found in a scanned tree, which a cloned
+    repository controls."""
+
     source: Path
     data: dict = field(hash=False)
+    client: str = "claude-code"
+    scope: Scope = "project"
 
 
 Artifact = Union[McpServer, TextDoc, Hook, AgentSettings]

@@ -9,7 +9,7 @@ description = "Offline static security scanner for local AI-agent configs: MCP s
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 keywords = ["security", "mcp", "ai-agents", "prompt-injection", "claude-code", "cursor", "scanner"]
 classifiers = [

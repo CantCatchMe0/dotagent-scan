@@ -169,6 +169,17 @@ class MaliciousTree(unittest.TestCase):
     def test_invisible_chars_in_rules_file(self):
         self.assertTrue([f for f in by_rule(self.findings, "TXT002") if f.source.parent.name == "rulesfile-bidi"])
 
+    def test_codex_and_gemini_servers(self):
+        self.assertHit("MCP001", "codex:codex-unpinned", Severity.MEDIUM)
+        self.assertHit("MCP003", "codex:codex-http", Severity.HIGH)
+        self.assertHit("MCP002", "codex:codex-http", Severity.HIGH, "X-Api-Key")
+        self.assertHit("MCP001", "gemini:gemini-unpinned", Severity.MEDIUM)
+        self.assertHit("MCP003", "gemini:gemini-http", Severity.HIGH)
+
+    def test_bad_toml_is_one_info_finding(self):
+        broken = [f for f in self.findings if "broken-toml" in f.source.parts]
+        self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
@@ -214,6 +225,8 @@ class HomeDiscovery(unittest.TestCase):
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "claude-code:home-unpinned"])
         self.assertTrue([f for f in by_rule(findings, "MCP003") if f.subject == "claude-desktop:desktop-http"])
         self.assertTrue([f for f in by_rule(findings, "MCP005") if f.subject == "claude-desktop:desktop-http"])
+        self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "codex:home-codex"])
+        self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "gemini:home-gemini"])
 
 
 class Output(unittest.TestCase):
