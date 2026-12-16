@@ -1,0 +1,52 @@
+name: dotagent-scan
+description: Offline static scan of AI-agent configs (MCP servers, skills, hooks, permissions) with results in GitHub Code Scanning.
+branding:
+  icon: shield
+  color: purple
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace.
+    default: "."
+  fail-on:
+    description: Fail the step if any finding is at or above this severity (critical, high, medium, low, info).
+    default: high
+  sarif-file:
+    description: Where to write the SARIF 2.1.0 log, relative to the workspace.
+    default: dotagent-scan.sarif
+  upload:
+    description: Upload the SARIF log to GitHub Code Scanning. Needs the security-events write permission.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - id: scan
+      shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        PYTHONPATH: ${{ github.action_path }}
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+      # -P keeps the scanned workspace off sys.path, so a repo cannot shadow the scanner's modules.
+      run: |
+        set +e
+        "$PYTHON" -P -m dotagent_scan --path "$SCAN_PATH" --fail-on "$FAIL_ON" --sarif "$SARIF_FILE"
+        code=$?
+        if [ "$code" -gt 1 ]; then exit "$code"; fi
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+    - if: inputs.upload == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: dotagent-scan
+    - if: steps.scan.outputs.exit-code == '1'
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error title=dotagent-scan::findings at or above '$FAIL_ON'; see the scan step log or the Code Scanning alerts"
+        exit 1

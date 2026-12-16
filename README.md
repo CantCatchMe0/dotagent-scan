@@ -31,9 +31,37 @@ The exit code is 1 when any finding is at or above `--fail-on` (default `high`),
 | `--json` | Print findings and a summary as JSON. |
 | `--min-severity LEVEL` | Hide findings below LEVEL. Default `info`. The summary still counts everything. |
 | `--fail-on LEVEL` | Exit 1 if any finding is at or above LEVEL. Default `high`. |
+| `--sarif FILE` | Also write the shown findings as SARIF 2.1.0 to FILE, with paths relative to the working directory. |
 | `--verbose` | Also list every MCP server found (rule MCP000). |
 
 Levels are `critical`, `high`, `medium`, `low`, `info`. Output is colored only when stdout is a terminal and `NO_COLOR` is unset. Secrets are shown as their first four characters and length. Invisible characters are printed as `\uXXXX` escapes.
+
+## Use in GitHub Actions
+
+The repo is a composite action. It scans the checkout, uploads the SARIF log to GitHub Code Scanning, and fails the job when a finding is at or above `fail-on`.
+
+```yaml
+name: agent-config-scan
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write   # needed by the SARIF upload
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: CantCatchMe0/dotagent-scan@main
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `path` | `.` | Directory to scan, relative to the workspace. |
+| `fail-on` | `high` | Fail the step if any finding is at or above this level. |
+| `sarif-file` | `dotagent-scan.sarif` | Where to write the SARIF log. |
+| `upload` | `true` | Upload the log with `github/codeql-action/upload-sarif`. Set `false` to only write the file, for example on pull requests from forks, whose token cannot write security events. |
+
+Findings appear under Security, Code scanning, ranked by severity: critical and high are errors, medium is a warning, low and info are notes. The SARIF log holds the same redacted evidence as the text output. The action uses `actions/setup-python@v5` and `github/codeql-action/upload-sarif@v3` by major tag. To pin everything by commit SHA, reference this action by SHA and fork it to pin its inner actions the same way.
 
 ## What it reads
 

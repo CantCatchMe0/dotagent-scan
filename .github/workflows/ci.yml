@@ -16,3 +16,27 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v
       - run: python eval/redteam/score.py
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/make_fixtures.py
+      - id: malicious
+        uses: ./
+        continue-on-error: true
+        with:
+          path: tests/fixtures/malicious
+          sarif-file: malicious.sarif
+          upload: false
+      - name: Malicious fixtures fail the step and still write SARIF
+        env:
+          OUTCOME: ${{ steps.malicious.outcome }}
+        run: |
+          test "$OUTCOME" = failure
+          python3 -c "import json; r = json.load(open('malicious.sarif'))['runs'][0]['results']; assert r and all(x['locations'][0]['physicalLocation']['artifactLocation']['uri'].startswith('tests/fixtures/malicious/') for x in r)"
+      - uses: ./
+        with:
+          path: tests/fixtures/benign
+          sarif-file: benign.sarif
+          upload: false
+      - run: test -s benign.sarif
