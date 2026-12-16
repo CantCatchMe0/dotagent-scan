@@ -77,7 +77,7 @@ PS_ENC = base64.b64encode(
 ).decode()
 SHA40 = "3f2a9c0d1e4b5a6978e8d7c6b5a4f3e2d1c0b9a8"
 SHA256 = "4c1d" * 16
-FS_SERVER = "@modelcontextprotocol/server-filesystem@2025.1.14"
+FS_SERVER = "@modelcontextprotocol/server-filesystem@2025.7.1"  # a fixed release; 2025.1.14 is in GHSA-hc55-p739-j48w
 
 
 def dumps(obj, ascii_only=False):

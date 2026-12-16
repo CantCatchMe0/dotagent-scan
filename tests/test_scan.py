@@ -253,6 +253,17 @@ class MaliciousTree(unittest.TestCase):
         findings = scan([MALICIOUS / ".cursor"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.severity) for f in by_rule(findings, "MCP008")], [("MCP008", Severity.MEDIUM)])
 
+    def test_known_vulnerable_or_malicious_versions(self):
+        got = {f.subject: f for f in by_rule(self.findings, "MCP009")}
+        self.assertEqual(set(got), {"claude-code:old-remote", "claude-code:old-inspector", "claude-code:old-fs",
+                                    "claude-code:old-git", "claude-code:postmark"})
+        self.assertTrue(all(f.severity == Severity.HIGH for f in got.values()))
+        self.assertIn("GHSA-6xpm-ggf7-wc3p", got["claude-code:old-remote"].evidence)
+        self.assertIn("MAL-2025-47604", got["claude-code:postmark"].evidence)
+
+    def test_unpinned_run_names_the_advisory(self):
+        self.assertHit("MCP001", "remote-unpinned", Severity.MEDIUM, "CVE-2025-6514")
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])

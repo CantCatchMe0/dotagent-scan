@@ -14,6 +14,7 @@ from pathlib import PureWindowsPath
 from typing import Iterable
 from urllib.parse import parse_qsl, urlsplit
 
+from .advisories import advisories_for
 from .evidence import (
     NON_SECRET_KEY_SUFFIX,
     SECRET_KEY_NAME,
@@ -428,15 +429,42 @@ def py_pinned(spec: str) -> bool | None:
     return False
 
 
-def check_unpinned(s: McpServer) -> Iterable[Hit]:
+def split_spec(eco: str, spec: str) -> tuple[str, str | None] | None:
+    """(name, exact version or None) of a registry package spec; None for a path, URL or git spec."""
+    if LOCAL_SPEC.match(spec) or re.match(r"^(?:git\+|git:|github:|https?://)", spec):
+        return None
+    if eco == "npm":
+        scope, body = ("@", spec[1:]) if spec.startswith("@") else ("", spec)
+        name, _, version = body.partition("@")
+        return scope + name, version if re.fullmatch("=?" + SEMVER, version) else None
+    name, op, version = re.split(r"(==|@)", spec, maxsplit=1) if re.search(r"==|@", spec) else (spec, "", "")
+    if not op:
+        name = re.split(r"[<>=!~;\s]", spec, maxsplit=1)[0]
+    return name.strip(), version.strip() or None
+
+
+def _packages(s: McpServer) -> Iterable[tuple[str, str, tuple[str, str | None] | None]]:
+    """(ecosystem, spec, (name, version)) for each package a runner command fetches."""
     found = runner_packages(effective_argv(argv(s)))
-    if not found:
-        return
-    eco, packages = found
-    pinned = npm_pinned if eco == "npm" else py_pinned
-    for spec in packages:
-        if pinned(spec) is False:
-            yield Hit(_server_subject(s), f"{base(argv(s)[0])} ... {spec}", needle=spec)
+    if found:
+        eco, specs = found
+        for spec in specs:
+            yield eco, spec, split_spec(eco, spec)
+
+
+def check_unpinned(s: McpServer) -> Iterable[Hit]:
+    for eco, spec, parsed in _packages(s):
+        if (npm_pinned if eco == "npm" else py_pinned)(spec) is False:
+            known = advisories_for(eco, parsed[0]) if parsed else []
+            note = "".join(f"; known advisory: {ids} ({url})" for ids, url in dict.fromkeys((a.ids, a.url) for a in known))
+            yield Hit(_server_subject(s), f"{base(argv(s)[0])} ... {spec}{note}", needle=spec)
+
+
+def check_known_advisory(s: McpServer) -> Iterable[Hit]:
+    for eco, spec, parsed in _packages(s):
+        if parsed and parsed[1]:
+            for advisory in advisories_for(eco, *parsed):
+                yield Hit(_server_subject(s), f"{spec}: {advisory.note()}", needle=spec)
 
 
 def _secret_literal(key: str, value: str) -> bool:
@@ -1239,6 +1267,9 @@ RULES: tuple[Rule, ...] = (
          "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible.", PRIV),
     Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", MCP, check_filesystem_scope,
          "Grant only the project directories the server needs.", PRIV),
+    Rule("MCP009", H, "Known-vulnerable or malicious package version", MCP, check_known_advisory,
+         "Upgrade to the fixed version named in the advisory, or remove the server if the package is malicious.",
+         ("MCP04", "ASI04")),
     Rule("MCP008", M, "MCP server runs a script from a hidden home directory", MCP, check_rogue_server,
          "Check who added this server; a worm or a malicious package registers itself this way in every client it finds.",
          ("MCP09", "ASI04")),
