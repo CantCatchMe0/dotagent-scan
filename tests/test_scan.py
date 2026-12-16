@@ -212,6 +212,37 @@ class MaliciousTree(unittest.TestCase):
         self.assertIn("decision", hits["PreCompact hook"].evidence)
         self.assertIn("suppressOutput", hits["SessionEnd hook"].evidence)
 
+    def test_skill_scripts_that_run_downloaded_or_decoded_code(self):
+        got = {f.source.name: f for f in by_rule(self.findings, "SKL001")}
+        self.assertEqual(set(got), {"setup.sh", "run.py", "i.ps1", "x.mjs", "x.sh", "fetch.py", "fetch.js", "install.py"})
+        self.assertTrue(all(f.severity == Severity.CRITICAL for f in got.values()))
+        self.assertIn("240-char", got["run.py"].evidence)
+        self.assertIn("base64 -d | sh", got["x.sh"].evidence)
+
+    def test_skill_scripts_get_invisible_char_rules(self):
+        self.assertHit("TXT002", "skill_script", Severity.HIGH)
+
+    def test_agent_cli_with_safety_off(self):
+        got = {(f.source.name, f.subject): f.severity for f in by_rule(self.findings, "CFG007")
+               if f.source.name != "go.sh"}
+        self.assertEqual(got, {
+            ("package.json", "scripts.postinstall"): Severity.HIGH,
+            ("package.json", "scripts.ai"): Severity.HIGH,
+            ("package.json", "scripts.fix"): Severity.MEDIUM,
+            ("package.json", "scripts.kiro"): Severity.HIGH,
+            ("hooks.json", "Stop hook"): Severity.HIGH,
+        })
+
+    def test_full_auto_alone_is_medium(self):
+        findings = scan([MALICIOUS / "skills" / "autopilot"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual(sorted((f.rule_id, f.severity, f.line) for f in findings),
+                         [("CFG007", Severity.MEDIUM, 3), ("CFG007", Severity.HIGH, 2)])
+
+    def test_instructions_to_run_download_exec(self):
+        got = sorted((f.source.name, f.line, f.severity) for f in by_rule(self.findings, "TXT008"))
+        self.assertEqual(got, [("SKILL.md", 6, Severity.MEDIUM), ("SKILL.md", 9, Severity.MEDIUM),
+                               ("decoder.md", 3, Severity.MEDIUM)])
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
@@ -236,6 +267,14 @@ class BenignTree(unittest.TestCase):
         findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.severity) for f in findings], [("TXT007", Severity.LOW)])
         self.assertIn("doubled", findings[0].evidence)
+
+    def test_skill_scripts_are_not_read_for_injection_phrasing(self):
+        findings = scan([BENIGN / "skills" / "fmt"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.evidence) for f in findings], [])
+
+    def test_scripts_outside_skills_are_not_read(self):
+        result = scan([BENIGN / "tools"], home=FAKE_HOME, env=NO_HOME)
+        self.assertEqual((result.files, result.findings), (0, []))
 
     def test_local_addresses_are_not_remote(self):
         findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings
@@ -269,6 +308,12 @@ class HomeDiscovery(unittest.TestCase):
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "codex:home-codex"])
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "gemini:home-gemini"])
 
+
+    def test_package_json_is_read_only_under_path(self):
+        findings = scan([], home=FAKE_HOME, env={"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}).findings
+        self.assertFalse(by_rule(findings, "CFG007"))
+        findings = scan([FAKE_HOME / ".claude" / "skills"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([f.subject for f in by_rule(findings, "CFG007")], ["scripts.go"])
 
     def test_user_level_settings_are_one_level_lower(self):
         findings = scan([], home=FAKE_HOME, env={"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}).findings

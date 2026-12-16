@@ -15,7 +15,7 @@ from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping
 
 from .evidence import escape_invisible
-from .model import AgentSettings, Artifact, Finding, Hook, McpServer, Severity, TextDoc
+from .model import AgentSettings, Artifact, Finding, Hook, McpServer, PackageScript, Severity, SkillScript, TextDoc
 
 MAX_BYTES = 2_000_000
 SKIP_DIRS = {"node_modules", ".git"}
@@ -25,6 +25,7 @@ MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
 RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
 # Files the agent loads into every session, whatever the task.
 ALWAYS_LOADED_NAMES = MEMORY_FILE_NAMES | RULE_FILE_NAMES | {"copilot-instructions.md"}
+SCRIPT_SUFFIXES = {".sh", ".bash", ".ps1", ".psm1", ".bat", ".cmd", ".py", ".js", ".mjs", ".ts"}
 DOC_DIRS = {"agents": "agent", "commands": "command", "rules": "rule", ".clinerules": "rule", "skills": "skill",
             "memory": "memory"}
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---", re.S)
@@ -255,6 +256,14 @@ def _doc(kind: str) -> Callable[[Path, str, str], list[Artifact]]:
     return lambda source, text, client: [TextDoc(source, kind, text, always_loaded(source, text))]
 
 
+def parse_package_json(source: Path, text: str, client: str) -> list[Artifact]:
+    data = load_json(text)
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    if not isinstance(scripts, dict):
+        return []
+    return [PackageScript(source, str(k), v) for k, v in scripts.items() if isinstance(v, str)]
+
+
 PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "mcp": parse_mcp,
     "claude_json": parse_claude_json,
@@ -263,6 +272,8 @@ PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "gemini_settings": parse_gemini_settings,
     "codex_config": parse_codex_config,
     "hooks": parse_hooks,
+    "package_json": parse_package_json,
+    "skill_script": lambda source, text, client: [SkillScript(source, text)],
     **{f"doc:{kind}": _doc(kind) for kind in DOC_DIRS.values()},
 }
 
@@ -270,8 +281,9 @@ PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
 # ---------------------------------------------------------------- classify
 
 
-def classify(rel: PurePath) -> tuple[str, str] | None:
-    """Map a path (relative to the scan root's parent) to (parser, client)."""
+def classify(rel: PurePath, in_skill: bool = False) -> tuple[str, str] | None:
+    """Map a path (relative to the scan root's parent) to (parser, client).
+    in_skill: the file sits in a skill directory or below one."""
     name = rel.name
     dirs = [p.lower() for p in rel.parts[:-1]]
     client = "cursor" if ".cursor" in dirs else "vscode" if ".vscode" in dirs else "project"
@@ -299,6 +311,10 @@ def classify(rel: PurePath) -> tuple[str, str] | None:
         return "doc:rule", client
     if name == "SKILL.md":
         return "doc:skill", client
+    if name == "package.json":
+        return "package_json", client
+    if in_skill and rel.suffix.lower() in SCRIPT_SUFFIXES:
+        return "skill_script", client
     if rel.suffix.lower() in (".md", ".mdc"):
         for d in reversed(dirs):
             if d in DOC_DIRS:
@@ -306,11 +322,15 @@ def classify(rel: PurePath) -> tuple[str, str] | None:
     return None
 
 
-def walk(root: Path) -> Iterable[Path]:
+def walk(root: Path) -> Iterable[tuple[Path, bool]]:
+    """(file, in_skill) for every file under root."""
+    skill_dirs: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        if "SKILL.md" in filenames or os.path.dirname(dirpath) in skill_dirs:
+            skill_dirs.add(dirpath)
         for f in filenames:
-            yield Path(dirpath, f)
+            yield Path(dirpath, f), dirpath in skill_dirs
 
 
 # ---------------------------------------------------------------- targets
@@ -396,15 +416,19 @@ def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str
             _load(path, parser, client, key in user_files, out)
 
     def take_tree(root: Path, client: str | None) -> None:
+        # package.json scripts are read only in a tree the user asked for, never in home locations.
+        def keep(hit):
+            return hit and (client is None or hit[0] != "package_json")
+
         if not root.is_dir():
             if root.is_file():
-                hit = classify(PurePath(*root.parts[-3:]))
-                if hit:
+                hit = classify(PurePath(*root.parts[-3:]), (root.parent / "SKILL.md").is_file())
+                if keep(hit):
                     take(root, hit[0], client or hit[1])
             return
-        for path in walk(root):
-            hit = classify(path.relative_to(root.parent))
-            if hit:
+        for path, in_skill in walk(root):
+            hit = classify(path.relative_to(root.parent), in_skill)
+            if keep(hit):
                 take(path, hit[0], client or hit[1])
 
     if include_home or not paths:

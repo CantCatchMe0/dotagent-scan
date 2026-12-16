@@ -57,6 +57,25 @@ class Hook:
     suppress_output: bool = False
 
 
+@dataclass(frozen=True)
+class SkillScript:
+    """A script bundled in a skill directory (one that holds SKILL.md, at any depth below it).
+    kind lets the invisible-character checks treat it like a TextDoc."""
+
+    source: Path
+    text: str
+    kind: str = "skill_script"
+
+
+@dataclass(frozen=True)
+class PackageScript:
+    """One `scripts` entry of a package.json found under --path."""
+
+    source: Path
+    name: str
+    command: str
+
+
 Scope = Literal["user", "project"]
 
 
@@ -72,7 +91,7 @@ class AgentSettings:
     scope: Scope = "project"
 
 
-Artifact = Union[McpServer, TextDoc, Hook, AgentSettings]
+Artifact = Union[McpServer, TextDoc, Hook, AgentSettings, SkillScript, PackageScript]
 
 
 @dataclass(frozen=True)

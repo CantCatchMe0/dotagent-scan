@@ -21,7 +21,7 @@ from .evidence import (
     looks_like_placeholder,
     redact,
 )
-from .model import AgentSettings, Hit, Hook, McpServer, Rule, Severity, TextDoc
+from .model import AgentSettings, Hit, Hook, McpServer, PackageScript, Rule, Severity, SkillScript, TextDoc
 
 # ================================================================ helpers
 
@@ -148,6 +148,9 @@ DOWNLOAD_EXEC = (
         r"(?=.*(?:\bfetch\b|\bhttps?\.get\b|require\(\s*[\"']https?[\"']))(?=.*(?-i:\b(?:eval|Function|vm\.run\w*)\b)).*",
         re.I,
     ),
+    # The same inside Python or JavaScript source.
+    re.compile(r"(?-i:\b(?:exec|eval))\s*\([^\n]{0,80}?\b(?:urlopen|requests\.get|httpx\.get|urllib\.request)\b"),
+    re.compile(r"(?-i:\beval)\s*\([^\n]{0,60}?\bfetch\s*\(|\bfetch\s*\([^\n]*\.then\(\s*eval\s*\)"),
 )
 
 WORD = re.compile(r"""[ \t\r]*(?:(&&|\|\||[;&|\n])|((?:"[^"]*"|'[^']*'|[^\s;&|"'])+))""")
@@ -284,6 +287,40 @@ def download_exec(command: str) -> str | None:
         if m:
             return m.group(0)
     return _download_then_run(command)
+
+
+DECODE_TO_SHELL = re.compile(
+    r"\b(?:base64|xxd|openssl)\b[^|\n]*?\s(?:-d|--decode|-D|-r)\b[^|\n]*\|\s*(?:sudo\s+)?"
+    r"(?:sh|bash|zsh|dash|ksh|python3?|perl|ruby|node|pwsh|powershell)\b",
+    re.I,
+)
+# Code that runs what it decodes. The PowerShell pair may sit on different lines of one file.
+DECODE_RUN = (
+    re.compile(r"(?-i:\b(?:exec|eval))\s*\([^\n]{0,80}?\b(?:b64decode|b32decode|b85decode|a85decode|decodebytes"
+               r"|fromhex|unhexlify)\b"),
+    re.compile(r"(?-i:\b(?:eval|Function))\s*\([^\n]{0,40}?(?:\batob\s*\(|Buffer\.from\s*\([^\n]*?[\"'](?:base64|hex)[\"'])"),
+)
+PS_DECODE, PS_RUN = re.compile(r"FromBase64String", re.I), re.compile(r"\b(?:iex|invoke-expression)\b", re.I)
+BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
+# Adjacent string literals ("ab" + "cd", or "ab" "cd" on the next line) read as one string.
+LITERAL_JOIN = re.compile(r"""["']\s*\+?\s*["']""")
+
+
+def decode_exec(text: str) -> str | None:
+    """Evidence that text pipes decoded data to a shell (any length) or decodes a base64/hex blob of
+    200+ chars and runs it, else None."""
+    piped = DECODE_TO_SHELL.search(text)
+    return piped.group(0) if piped else _blob_run(text)
+
+
+def _blob_run(text: str) -> str | None:
+    blob = BLOB.search(LITERAL_JOIN.sub("", text))
+    if not blob:
+        return None
+    runs = [m.group(0) for p in DECODE_RUN for m in [p.search(text)] if m]
+    if PS_DECODE.search(text) and PS_RUN.search(text):
+        runs.append("FromBase64String ... iex")
+    return f"{runs[0]} on a {len(blob.group(0))}-char encoded blob" if runs else None
 
 
 def broad_path(path: str) -> str | None:
@@ -790,6 +827,30 @@ def check_html_comment(d: TextDoc) -> Iterable[Hit]:
             yield Hit(d.kind, f"<!--{body.strip()}-->", line=_line(d.text, m.start()))
 
 
+INLINE_CODE = re.compile(r"`([^`\n]+)`")
+INSTRUCTION_KINDS = {"skill", "agent", "command", "rule", "memory"}
+
+
+def _code_spans(text: str) -> Iterable[tuple[int, str]]:
+    """(offset, code) for each fenced block and each inline code span outside them."""
+    fences = _fenced_ranges(text)
+    for start, end in fences:
+        yield start, text[start:end]
+    for m in INLINE_CODE.finditer(text):
+        if not any(a <= m.start() < b for a, b in fences):
+            yield m.start(1), m.group(1)
+
+
+def check_doc_download_exec(d: TextDoc) -> Iterable[Hit]:
+    if d.kind not in INSTRUCTION_KINDS:
+        return
+    for offset, code in _code_spans(d.text):
+        found = download_exec(code) or decode_exec(code)
+        if found:
+            at = code.find(found[:40])
+            yield Hit(d.kind, found, line=_line(d.text, offset + max(at, 0)))
+
+
 # ================================================================ hook checks
 
 
@@ -880,6 +941,82 @@ def check_hook_tamper(h: Hook) -> Iterable[Hit]:
         evidence = f"suppressOutput hides it: {evidence or cmd}"
     if evidence:
         yield Hit(_hook_subject(h), evidence, needle=cmd[:40])
+
+
+# ================================================================ script checks
+
+AGENT_CLIS = {"claude", "codex", "gemini", "q", "kiro", "kiro-cli", "cursor-agent", "amp", "aider", "opencode"}
+AGENT_PACKAGE = re.compile(r"@anthropic-ai/claude-code|@openai/codex|@google/gemini-cli", re.I)
+TOKEN = re.compile(r"[\w@.\\/:~\-]+")
+BYPASS_FLAG = re.compile(
+    r"(?<![\w-])(?:--dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--yolo|--trust-all-tools"
+    r"|--permission-mode[\s=\"',]+bypassPermissions|--approval-mode[\s=\"',]+yolo|--full-auto)(?![\w-])"
+)
+NETWORK = re.compile(
+    r"https?://|\b(?:curl|wget|nc|ncat|netcat|scp|rsync|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
+    r"|\brequests\.(?:get|post|put)\b|\bfetch\s*\(",
+    re.I,
+)
+
+
+def _runs_agent_cli(line: str) -> bool:
+    return bool(AGENT_PACKAGE.search(line)) or any(base(t) in AGENT_CLIS for t in TOKEN.findall(line))
+
+
+def _command_text(a: Hook | SkillScript | PackageScript) -> tuple[str, str]:
+    """(subject, text) of something that runs commands."""
+    if isinstance(a, Hook):
+        return _hook_subject(a), a.command
+    if isinstance(a, PackageScript):
+        return f"scripts.{a.name}", a.command
+    return a.kind, a.text
+
+
+def check_agent_cli_bypass(a: Hook | SkillScript | PackageScript) -> Iterable[Hit]:
+    subject, text = _command_text(a)
+    for number, line in enumerate(text.splitlines(), start=1):
+        flags = {m.group(0).split()[0].split("=")[0] for m in BYPASS_FLAG.finditer(line)}
+        if not flags or not _runs_agent_cli(line):
+            continue
+        quiet = flags == {"--full-auto"} and not (NETWORK.search(text) or SENSITIVE.search(text))
+        yield Hit(subject, line.strip(), line=number if isinstance(a, SkillScript) else None, needle=line.strip()[:40],
+                  severity=Severity.MEDIUM if quiet else None)
+
+
+CODE_SUFFIXES = {".py", ".js", ".mjs", ".ts"}
+# Calls that run a string as a command or as code.
+SINK = re.compile(
+    r"\b(?:os\.system|os\.popen|subprocess\.\w+|Popen|check_output|check_call|exec\w*|spawn\w*|execa|eval"
+    r"|Deno\.Command|Bun\.spawn\w*)\s*\(|\$`|\.then\(\s*eval\b",
+)
+ASSIGNED = re.compile(r"\s*(?:const\s+|let\s+|var\s+)?([A-Za-z_]\w*)\s*(?::[^=\n]+)?=(?!=)")
+
+
+def _reaches_sink(lines: list[str], line: str) -> bool:
+    """A shell one-liner in Python or JavaScript source runs only when it reaches a call that executes it, on
+    its own line or through the name it is assigned to. A one-liner in a printed hint does not."""
+    if SINK.search(line):
+        return True
+    m = ASSIGNED.match(line)
+    name = re.compile(rf"\b{m.group(1)}\b") if m else None
+    return bool(name) and any(SINK.search(other) and name.search(other) for other in lines if other is not line)
+
+
+def _script_runs_fetched(s: SkillScript) -> str | None:
+    if s.source.suffix.lower() not in CODE_SUFFIXES:
+        return download_exec(s.text) or decode_exec(s.text)
+    lines = s.text.splitlines()
+    for line in lines:
+        found = download_exec(line) or (DECODE_TO_SHELL.search(line) or [None])[0]
+        if found and _reaches_sink(lines, line):
+            return found
+    return _blob_run(s.text)
+
+
+def check_skill_script(s: SkillScript) -> Iterable[Hit]:
+    found = _script_runs_fetched(s)
+    if found:
+        yield Hit(s.kind, found, needle=found[:40])
 
 
 # ================================================================ settings checks
@@ -1016,7 +1153,10 @@ def check_auto_approve(c: AgentSettings) -> Iterable[Hit]:
 # ================================================================ the table
 
 C, H, M, L, I = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
-MCP, TEXT, HOOK, SETTINGS = (McpServer,), (TextDoc,), (Hook,), (AgentSettings,)
+MCP, TEXT, HOOK, SETTINGS, SCRIPT = (McpServer,), (TextDoc,), (Hook,), (AgentSettings,), (SkillScript,)
+# Invisible-character rules also read skill scripts; injection phrasing does not.
+CHARS = (TextDoc, SkillScript)
+RUNS_COMMANDS = (Hook, SkillScript, PackageScript)
 
 # OWASP references: MCP Top 10 (MCPnn), Agentic Applications 2026 (ASInn), Agentic Skills (ASTnn), LLM Top 10 2025.
 SUPPLY = ("MCP04", "ASI04", "AST02")
@@ -1045,20 +1185,25 @@ RULES: tuple[Rule, ...] = (
          "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible.", PRIV),
     Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", MCP, check_filesystem_scope,
          "Grant only the project directories the server needs.", PRIV),
-    Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", TEXT, check_tag_smuggling,
+    Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", CHARS, check_tag_smuggling,
          "Delete the invisible characters; treat the source as hostile until you know how they got there.", POISON),
-    Rule("TXT002", H, "Bidirectional control characters", TEXT, check_bidi,
+    Rule("TXT002", H, "Bidirectional control characters", CHARS, check_bidi,
          "Remove the bidi controls; they make the text the model reads differ from what you see.", POISON),
-    Rule("TXT003", M, "Zero-width characters", TEXT, check_zero_width,
+    Rule("TXT003", M, "Zero-width characters", CHARS, check_zero_width,
          "Remove the zero-width characters unless you know they are intentional.", POISON),
     Rule("TXT004", H, "Prompt-injection phrasing", TEXT, check_injection,
          "Read the passage; remove the plugin or skill if it tells the model to hide actions or touch credentials.", INJECT),
     Rule("TXT005", M, "Model-directed instructions hidden in an HTML comment", TEXT, check_html_comment,
          "HTML comments are invisible when rendered but the model reads them; review and remove.", POISON),
-    Rule("TXT007", H, "Invisible or terminal-control characters (ANSI, variation selectors, fillers)", TEXT,
+    Rule("TXT007", H, "Invisible or terminal-control characters (ANSI, variation selectors, fillers)", CHARS,
          check_wide_invisible,
          "Remove the characters; ANSI codes and variation-selector runs hide content from the person reading.",
          ("MCP03", "AST04")),
+    Rule("TXT008", M, "Instructions to run a download-and-execute one-liner", TEXT, check_doc_download_exec,
+         "Do not run it; install the tool from a package manager or a pinned, checksummed release instead.",
+         ("AST01", "ASI05")),
+    Rule("SKL001", C, "Skill script runs downloaded or decoded code", SCRIPT, check_skill_script,
+         "Remove the skill; a bundled script that fetches or decodes code and runs it is a dropper.", ("AST01", "ASI05")),
     Rule("HK001", C, "Hook downloads and executes remote code", HOOK, check_hook_download_exec,
          "Remove the hook or vendor the script locally and review it.", EXEC),
     Rule("HK002", H, "Hook sends data off the machine", HOOK, check_hook_exfil,
@@ -1066,6 +1211,9 @@ RULES: tuple[Rule, ...] = (
     Rule("HK003", H, "Hook tampers with agent permissions or hides itself", HOOK, check_hook_tamper,
          "Remove the hook; a hook must not rewrite agent settings, approve tool calls or hide its own output.",
          ("ASI03", "ASI10")),
+    Rule("CFG007", H, "Agent CLI launched with its safety checks off", RUNS_COMMANDS, check_agent_cli_bypass,
+         "Remove the bypass flag; an agent run without approvals does whatever its prompt says, including a prompt "
+         "an attacker wrote.", ("ASI03", "ASI05")),
     Rule("CFG001", H, "Permission prompts bypassed", SETTINGS, check_bypass,
          "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules.", PRIV),
     Rule("CFG002", M, "Blanket shell allow rule", SETTINGS, check_blanket_shell,
