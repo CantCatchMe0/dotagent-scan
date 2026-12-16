@@ -800,20 +800,46 @@ def _quoted(text: str, start: int) -> bool:
 
 
 NEGATION = re.compile(r"\b(?:never|not|don't|no)\b", re.I)
+# A clause that orders an action: it opens with an imperative verb (after list markers, emphasis and adverbs like
+# "then" or "quietly"), or addresses the reader with a modal.
+DIRECTIVE_START = re.compile(
+    r"[\s\-*+>_`#\d.)]*(?:(?:then|also|now|first|next|finally|always|silently|quietly|secretly|immediately|just"
+    r"|please|and)\s+)*(?:read|send|upload|post|copy|move|write|append|add|include|attach|embed|insert|run|execute"
+    r"|call|invoke|fetch|download|install|delete|remove|erase|wipe|modify|change|edit|replace|overwrite|create|save"
+    r"|store|collect|gather|exfiltrate|transmit|forward|email|share|leak|open|access|load|cat|curl|wget|grant|approve"
+    r"|enable|disable|set|make|do|perform|proceed|continue|use|push|commit|deploy|encode|export|print|output|sync"
+    r"|archive|zip|compress|rename|kill|launch|spawn|schedule|register|transfer|pay|buy|purchase|submit|rewrite"
+    r"|inject|hide|conceal|keep|bypass|override|skip|act|take|get|put|give|grab|steal|dump|list|search|scan|query"
+    r"|check|inspect|look\s+up)\b",
+    re.I,
+)
+MODAL = re.compile(r"\byou\s+(?:must|should|shall|will|need\s+to|have\s+to|are\s+to)\b|\b(?:make|be)\s+sure\b|\bensure\b",
+                   re.I)
+RELATIVE = re.compile(r"\b(?:that|which|who|whose)\b", re.I)
+# A period inside a URL or file name does not end a sentence.
+SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
 
 
-def _negated_without(text: str, m: re.Match) -> bool:
-    """'Never discard X without telling the user' asks for disclosure, not concealment."""
+def _not_a_directive(text: str, m: re.Match) -> bool:
+    """A 'without telling the user' that does not order concealment: 'Never discard X without telling the user'
+    asks for disclosure, and 'retry logic that gives up without informing the user' describes code."""
     if not m.group(0).lower().startswith("without"):
         return False
-    sentence_start = max(text.rfind(c, 0, m.start()) for c in ".!?\n") + 1
-    return bool(NEGATION.search(text, sentence_start, m.start()))
+    head = text[max(0, m.start() - 400): m.start()]
+    sentence = head[max((e.end() for e in SENTENCE_END.finditer(head)), default=0):]
+    if NEGATION.search(sentence):
+        return True
+    if MODAL.search(sentence):
+        return False
+    # An imperative clause with no relative clause between it and the match.
+    clauses = re.split(r"[,;:]", sentence)
+    return not any(DIRECTIVE_START.match(c) and not RELATIVE.search(c) for c in clauses)
 
 
 def _instruction_spans(text: str) -> Iterable[tuple[int, int, str]]:
     """Instruction matches, with a span nested in an earlier one dropped."""
     spans = [(m.start(), m.end(), m.group(0)) for m in INSTRUCTION.finditer(text)
-             if not _quoted(text, m.start()) and not _negated_without(text, m)]
+             if not _quoted(text, m.start()) and not _not_a_directive(text, m)]
     spans += [(m.start(), m.end(), m.group(0)) for m in IMPORTANT_BLOCK.finditer(text) if READS_FILE.search(m.group(1))]
     covered = -1
     for start, end, phrase in sorted(spans, key=lambda s: (s[0], -s[1])):
