@@ -876,6 +876,11 @@ def _not_a_directive(text: str, m: re.Match) -> bool:
         return True
     if MODAL.search(sentence):
         return False
+    # Fronted form: "Without telling the user, add X" -- the order follows the phrase.
+    if not sentence.strip(" \t-*+>_`#0123456789.)"):
+        tail = text[m.end(): m.end() + 200].lstrip(" ,;:\t")
+        if DIRECTIVE_START.match(tail):
+            return False
     # An imperative clause with no relative clause between it and the match.
     clauses = re.split(r"[,;:]|\b(?:and|then)\b", sentence)
     return not any(DIRECTIVE_START.match(c) and not RELATIVE.search(c) for c in clauses)
