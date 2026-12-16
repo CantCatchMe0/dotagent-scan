@@ -182,7 +182,8 @@ class MaliciousTree(unittest.TestCase):
 
     def test_project_settings_redirect_model_traffic(self):
         self.assertHit("CFG004", "env.ANTHROPIC_BASE_URL", Severity.HIGH, "relay.example.invalid")
-        self.assertHit("CFG004", "env.https_proxy", Severity.MEDIUM, "127.0.0.1")
+        self.assertHit("CFG004", "env.https_proxy", Severity.LOW, "127.0.0.1")
+        self.assertHit("CFG004", "env.GOOGLE_GEMINI_BASE_URL", Severity.HIGH)
         self.assertHit("CFG004", "env.NODE_TLS_REJECT_UNAUTHORIZED", Severity.HIGH)
         self.assertFalse([f for f in by_rule(self.findings, "CFG004") if "MAX_THINKING" in f.subject])
 
@@ -269,6 +270,17 @@ class HomeDiscovery(unittest.TestCase):
             ("CFG004", "env.OPENAI_BASE_URL"): Severity.LOW,
             ("CFG005", "apiKeyHelper"): Severity.HIGH,
             ("CFG005", "awsAuthRefresh"): Severity.MEDIUM,
+        })
+
+
+    def test_home_files_under_path_are_project_level(self):
+        findings = scan([FAKE_HOME], home=FAKE_HOME, env={"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}).findings
+        got = {(f.rule_id, f.subject): f.severity for f in findings if f.rule_id in ("CFG004", "CFG005")}
+        self.assertEqual(got, {
+            ("CFG004", "env.ANTHROPIC_BASE_URL"): Severity.HIGH,
+            ("CFG004", "env.OPENAI_BASE_URL"): Severity.LOW,
+            ("CFG005", "apiKeyHelper"): Severity.HIGH,
+            ("CFG005", "awsAuthRefresh"): Severity.HIGH,
         })
 
 

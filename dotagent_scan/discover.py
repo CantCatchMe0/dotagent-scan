@@ -376,7 +376,10 @@ def discover(paths: list[Path], include_home: bool, home: Path, env: Mapping[str
     out = Discovery()
     seen: set[Path] = set()
     files, trees = home_targets(home, env)
-    user_files = {p.resolve() for p, _, _ in files}
+    # A file found under --path is project-level even when it is also a home location.
+    roots = [r.resolve() for r in paths]
+    user_files = {key for key in (p.resolve() for p, _, _ in files)
+                  if not any(key.is_relative_to(r) for r in roots)}
 
     def take(path: Path, parser: str, client: str) -> None:
         key = path.resolve()

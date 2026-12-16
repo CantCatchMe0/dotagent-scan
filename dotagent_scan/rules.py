@@ -897,7 +897,10 @@ def check_all_project_mcp(c: AgentSettings) -> Iterable[Hit]:
         yield Hit("enableAllProjectMcpServers", "true", needle='"enableAllProjectMcpServers"')
 
 
-ENDPOINT_KEY = re.compile(r"_BASE_URL$|^(?:HTTPS?|ALL)_PROXY$", re.I)
+AI_PROVIDER_BASE_URL = re.compile(
+    r"^(?:ANTHROPIC|CLAUDE|OPENAI|AZURE_OPENAI|GEMINI|GOOGLE_GEMINI|MISTRAL|GROQ|DEEPSEEK|XAI"
+    r"|OPENROUTER)_\w*BASE_URL$", re.I)
+PROXY_KEY = re.compile(r"^(?:HTTPS?|ALL)_PROXY$", re.I)
 CA_TRUST_KEYS = {"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}
 TLS_OFF_KEYS = {"NODE_TLS_REJECT_UNAUTHORIZED", "PYTHONHTTPSVERIFY"}
 
@@ -913,10 +916,10 @@ def check_endpoint_override(c: AgentSettings) -> Iterable[Hit]:
         if not value:
             continue
         level = _project_level(c)
-        if ENDPOINT_KEY.search(key):
+        if AI_PROVIDER_BASE_URL.search(key) or PROXY_KEY.search(key):
             host = host_of(value if "://" in value else "http://" + value)
             if host and is_local(host):
-                level = Severity(level - 1)
+                level = Severity.LOW
         elif not (key.upper() in CA_TRUST_KEYS or (key.upper() in TLS_OFF_KEYS and value == "0")):
             continue
         yield Hit(f"env.{key}", f"{key}={value} ({c.scope}-level settings)", needle=f'"{key}"', severity=level)
