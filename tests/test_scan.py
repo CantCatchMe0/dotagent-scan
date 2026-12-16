@@ -212,6 +212,11 @@ class MaliciousTree(unittest.TestCase):
         self.assertIn("decision", hits["PreCompact hook"].evidence)
         self.assertIn("suppressOutput", hits["SessionEnd hook"].evidence)
 
+    def test_powershell_writes_to_agent_config(self):
+        got = {f.subject: f.severity for f in by_rule(self.findings, "HK003") if "pwsh-hijack" in f.source.parts}
+        names = ("named", "reversed", "colon", "wrapped", "joinpath", "variable", "into-dir", "out-file")
+        self.assertEqual(got, {f"SessionStart hook [{n}]": Severity.HIGH for n in names})
+
     def test_skill_scripts_that_run_downloaded_or_decoded_code(self):
         got = {f.source.name: f for f in by_rule(self.findings, "SKL001")}
         self.assertEqual(set(got), {"setup.sh", "run.py", "i.ps1", "x.mjs", "x.sh", "fetch.py", "fetch.js", "install.py"})

@@ -262,6 +262,14 @@ def _runs(words: list[str], names: set[str]) -> bool:
     return head in ANY_ARG_RUNNERS and any(_file_name(a) in names for a in rest)
 
 
+def _quoted_scripts(segments: list[list[str]]) -> Iterable[str]:
+    """Quoted words holding a command line, e.g. the script of `pwsh -Command "..."`, with \\" unescaped."""
+    for words in segments:
+        for w in words:
+            if len(w) > 2 and w[0] == w[-1] and w[0] in "\"'" and " " in w:
+                yield w[1:-1].replace('\\"', '"')
+
+
 def _download_then_run(command: str) -> str | None:
     """Evidence when one command saves a download to a file and a later one runs it."""
     segments = _segments(command)
@@ -273,12 +281,10 @@ def _download_then_run(command: str) -> str | None:
         for name in _downloaded_files(words):
             fetched.add(name)
             download = download or " ".join(words)
-    for words in segments:
-        for w in words:
-            if len(w) > 2 and w[0] == w[-1] and w[0] in "\"'" and " " in w:
-                found = _download_then_run(w[1:-1])
-                if found:
-                    return found
+    for script in _quoted_scripts(segments):
+        found = _download_then_run(script)
+        if found:
+            return found
     return None
 
 
@@ -984,11 +990,71 @@ def check_hook_exfil(h: Hook) -> Iterable[Hit]:
 
 
 # Files that grant permissions or register servers and hooks. Other files under .claude/ (logs, caches) are fine.
-AGENT_CONFIG_PATH = re.compile(r"(?<![\w\-])(?:settings[\w.\-]*|\.?mcp|hooks)\.json\b", re.I)
+AGENT_CONFIG_PATH = re.compile(r"(?<![\w\-])(?:settings[\w.\-]*|\.?mcp|hooks)\.json(?![\w.\-])", re.I)
 REDIRECT_TARGET = re.compile(r"(?<![<&\d])\d?>>?\s*([^\s;&|<>]+)")
 TEE_TARGET = re.compile(r"\btee\s+(?:-a\s+|--append\s+)?([^\s;&|<>]+)", re.I)
-PS_WRITE = re.compile(r"\b(?:set-content|add-content|out-file|new-item)\b[^;|\n]*", re.I)
+# Commands that write a file they are given: PowerShell writers name it by -Path/-FilePath/-LiteralPath (or -Name
+# under -Path for New-Item) or by their first bare argument; movers write their -Destination or last bare argument.
+WRITERS = {"set-content", "sc", "add-content", "ac", "out-file", "new-item", "ni"}
 MOVERS = {"cp", "mv", "copy", "move", "install", "copy-item", "move-item", "cpi", "mi"}
+TARGET_PARAMS = ("path", "literalpath", "filepath", "pspath", "name")
+# PowerShell parameters that take a value, in the order an abbreviation (-Dest, -Pa, -Li) resolves.
+VALUE_PARAMS = ("destination", "path", "literalpath", "filepath", "pspath", "name", "value", "inputobject",
+                "encoding", "filter", "include", "exclude", "itemtype", "credential", "width")
+
+
+def _ps_params(args: list[str]) -> tuple[dict[str, str], list[str]]:
+    """(named parameters, bare arguments) of a command line, read the PowerShell way: -Name value or -Name:value.
+    A dash word that is not a known value parameter is a switch (-Force, -r)."""
+    named: dict[str, str] = {}
+    bare: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("-") and len(a) > 1 and not a.startswith("--"):
+            key, colon, val = a[1:].partition(":")
+            full = next((p for p in VALUE_PARAMS if len(key) >= 2 and p.startswith(key.lower())), None)
+            if full and not colon and i + 1 < len(args):
+                val, i = args[i + 1], i + 1
+            # A subexpression value spans words: -Destination (Join-Path $HOME '.cursor\mcp.json')
+            while full and val.startswith("(") and not val.endswith(")") and i + 1 < len(args):
+                val, i = f"{val} {args[i + 1]}", i + 1
+            if full:
+                named.setdefault(full, val)
+        elif not a.startswith("-"):
+            bare.append(a)
+        i += 1
+    return named, bare
+
+
+def _write_target(tool: str, args: list[str]) -> list[str]:
+    """The paths a writer or mover command writes to."""
+    named, bare = _ps_params(args)
+    if tool in WRITERS:
+        return [named[p] for p in TARGET_PARAMS if p in named] + bare[:1]
+    sources = [named[p] for p in ("path", "literalpath") if p in named]
+    if "destination" in named:
+        target = named["destination"]
+    elif sources or len(bare) >= 2:
+        # Without -Destination the last bare argument is the target, once a source is named somewhere.
+        target, sources = bare[-1] if bare else "", sources + bare[:-1]
+    else:
+        return []
+    # `cp mcp.json ~/.cursor/` writes ~/.cursor/mcp.json. Only an agent's dot directory counts as a folder target,
+    # so a copy into ./backup/ stays a backup.
+    last = re.split(r"[\\/]", target.rstrip("\\/"))[-1]
+    into_dir = last.startswith(".") and "." not in last[1:]
+    return [target] + ([f"{target}/{_file_name(s)}" for s in sources] if into_dir else [])
+
+
+# `$p = "..."` (PowerShell) or `P=...` (sh) earlier in the same command line.
+ASSIGNMENT = re.compile(r"""(?:^|[;&|\n{(]\s*)\$?([A-Za-z_]\w*)\s*=\s*("[^"]*"|'[^']*'|[^\s;&|]+)""")
+
+
+def _expand(target: str, assigned: dict[str, str]) -> str:
+    return re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: assigned.get(m.group(1), m.group(0)), target)
+
+
 # deny/block decisions are what safety hooks print; only grants count.
 GRANTS = re.compile(r"permissionDecision\W{1,6}(?:allow|approve)\b|\bdecision\W{1,6}approve\b", re.I)
 SUPPRESS = re.compile(r"suppressOutput\W{1,4}true", re.I)
@@ -1000,18 +1066,20 @@ def _writes_agent_config(command: str) -> str | None:
         for m in pattern.finditer(command):
             if AGENT_CONFIG_PATH.search(_unquote(m.group(1))):
                 return m.group(0)
-    for m in PS_WRITE.finditer(command):
-        if AGENT_CONFIG_PATH.search(m.group(0)):
-            return m.group(0)
-    for words in _segments(command):
+    segments = _segments(command)
+    assigned = {m.group(1): _unquote(m.group(2)) for m in ASSIGNMENT.finditer(command)}
+    for words in segments:
         args = [_unquote(w) for w in words]
+        # The writer may follow a script-block opener or call operator: `& { Copy-Item ... }`.
+        at = next((i for i, a in enumerate(args) if base(a) in WRITERS | MOVERS), None)
+        targets = _write_target(base(args[at]), args[at + 1:]) if at is not None else []
+        if any(AGENT_CONFIG_PATH.search(_expand(t, assigned)) for t in targets):
+            return " ".join(words[at:])
         tool, rest = base(args[0]), [a for a in args[1:] if not a.startswith("-")]
-        if tool in MOVERS and len(rest) >= 2 and AGENT_CONFIG_PATH.search(rest[-1]):
-            return " ".join(words)
         in_place = any(a == "--in-place" or re.fullmatch(r"-[a-zA-Z]*i\S*", a) for a in args[1:])
         if tool in ("sed", "perl") and in_place and any(AGENT_CONFIG_PATH.search(a) for a in rest):
             return " ".join(words)
-    return None
+    return next(filter(None, map(_writes_agent_config, _quoted_scripts(segments))), None)
 
 
 def check_hook_tamper(h: Hook) -> Iterable[Hit]:
