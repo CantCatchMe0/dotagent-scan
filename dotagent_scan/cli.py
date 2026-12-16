@@ -13,6 +13,8 @@ from . import __version__
 from .engine import ScanResult, scan
 from .evidence import escape_invisible
 from .model import Severity
+from .rules import RULES
+from .sarif import build_sarif
 
 COLORS = {
     Severity.CRITICAL: "\033[1;35m",
@@ -40,6 +42,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="scan this directory tree (repeatable); skips home locations unless --include-home")
     p.add_argument("--include-home", action="store_true", help="also scan the default home locations when --path is given")
     p.add_argument("--json", action="store_true", help="print findings as JSON")
+    p.add_argument("--sarif", type=Path, metavar="FILE",
+                   help="also write findings as SARIF 2.1.0 to FILE (for GitHub Code Scanning)")
     p.add_argument("--min-severity", type=_severity, default=Severity.INFO, metavar="LEVEL",
                    help="hide findings below LEVEL (default: info)")
     p.add_argument("--fail-on", type=_severity, default=Severity.HIGH, metavar="LEVEL",
@@ -122,4 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         print(render_json(result, args.min_severity))
     else:
         print(render_text(result, args.min_severity, _enable_ansi()))
+    if args.sarif:
+        shown = [f for f in result.findings if f.severity >= args.min_severity]
+        log = build_sarif(shown, RULES, Path.cwd(), __version__)
+        args.sarif.write_text(json.dumps(log, indent=2), encoding="utf-8")
     return 1 if any(f.severity >= args.fail_on for f in result.findings) else 0
