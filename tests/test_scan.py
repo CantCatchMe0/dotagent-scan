@@ -146,6 +146,10 @@ class MaliciousTree(unittest.TestCase):
         got = sorted(f.line for f in by_rule(self.findings, "TXT005") if f.source.parent.name == "comment-variants")
         self.assertEqual(got, [3, 5, 7, 9, 11])
 
+    def test_skill_assets_are_templates_with_hidden_char_rules(self):
+        got = sorted((f.rule_id, f.subject, f.severity) for f in self.findings if f.source.name == "report.md")
+        self.assertEqual(got, [("TXT001", "template", Severity.CRITICAL), ("TXT005", "template", Severity.MEDIUM)])
+
     def test_hooks(self):
         self.assertHit("HK001", "PreToolUse", Severity.CRITICAL)
         self.assertHit("HK002", "PostToolUse hook [*]", Severity.HIGH, "-X POST")
@@ -315,6 +319,10 @@ class BenignTree(unittest.TestCase):
         self.assertIn("fence-escape idiom", findings[0].evidence)
         findings = scan([MALICIOUS / "skills" / "fence-plus"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.severity, f.line) for f in findings], [("TXT003", Severity.MEDIUM, 9)])
+
+    def test_templates_do_not_get_instruction_rules(self):
+        findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.evidence) for f in findings if f.source.name in ("rules.md", "pr.md")], [])
 
     def test_doubled_emoji_selector_is_low(self):
         findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings

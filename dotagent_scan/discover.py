@@ -276,7 +276,7 @@ PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "hooks": parse_hooks,
     "package_json": parse_package_json,
     "skill_script": lambda source, text, client: [SkillScript(source, text)],
-    **{f"doc:{kind}": _doc(kind) for kind in DOC_DIRS.values()},
+    **{f"doc:{kind}": _doc(kind) for kind in (*DOC_DIRS.values(), "template")},
 }
 
 
@@ -320,8 +320,18 @@ def classify(rel: PurePath, in_skill: bool = False) -> tuple[str, str] | None:
     if rel.suffix.lower() in (".md", ".mdc"):
         for d in reversed(dirs):
             if d in DOC_DIRS:
-                return f"doc:{DOC_DIRS[d]}", client
+                return ("doc:template" if _template(rel) else f"doc:{DOC_DIRS[d]}"), client
     return None
+
+
+def _template(rel: PurePath) -> bool:
+    """A Markdown file a skill or command copies or fills in, not one the agent reads as instructions:
+    skills/<name>/assets/** or anything under a templates directory. Rule directories an agent loads whole
+    (.cursor/rules, .clinerules) are never templates."""
+    dirs = [p.lower() for p in rel.parts[:-1]]
+    if rel.suffix.lower() != ".md" or ".cursor" in dirs or ".clinerules" in dirs:
+        return False
+    return "templates" in dirs or any(d == "skills" and "assets" in dirs[i + 2:] for i, d in enumerate(dirs))
 
 
 def walk(root: Path) -> Iterable[tuple[Path, bool]]:

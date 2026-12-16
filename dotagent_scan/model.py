@@ -21,7 +21,9 @@ class Severity(enum.IntEnum):
 
 
 Transport = Literal["stdio", "http", "sse"]
-DocKind = Literal["skill", "agent", "command", "rule", "tool_description", "memory"]
+# template: a file a skill or command fills in or copies (skills/<name>/assets/**, templates/**). It gets the
+# hidden-character and injection rules but not TXT008, which reads instruction files.
+DocKind = Literal["skill", "agent", "command", "rule", "tool_description", "memory", "template"]
 
 
 @dataclass(frozen=True)
