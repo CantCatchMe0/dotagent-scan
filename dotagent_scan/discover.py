@@ -24,11 +24,14 @@ MCP_FILE_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_co
 MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
 RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
 # Files the agent loads into every session, whatever the task.
-ALWAYS_LOADED_NAMES = MEMORY_FILE_NAMES | {".cursorrules", ".windsurfrules", "copilot-instructions.md"}
+ALWAYS_LOADED_NAMES = MEMORY_FILE_NAMES | RULE_FILE_NAMES | {"copilot-instructions.md"}
 DOC_DIRS = {"agents": "agent", "commands": "command", "rules": "rule", ".clinerules": "rule", "skills": "skill",
             "memory": "memory"}
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---", re.S)
 ALWAYS_APPLY = re.compile(r"^alwaysApply:\s*[\"']?true[\"']?\s*$", re.M | re.I)
+APPLY_TO_ALL = re.compile(r"^applyTo:\s*[\"']?\*\*(?:/\*)?[\"']?\s*$", re.M)
+# Cline loads every file in .clinerules/ unless its frontmatter scopes it with paths:.
+CLINE_PATHS = re.compile(r"^paths:", re.M)
 TRANSPORTS = {
     "stdio": "stdio",
     "local": "stdio",
@@ -239,8 +242,13 @@ def parse_codex_config(source: Path, text: str, client: str) -> list[Artifact]:
 def always_loaded(source: Path, text: str) -> bool:
     if source.name in ALWAYS_LOADED_NAMES:
         return True
-    front = FRONTMATTER.match(text) if source.suffix.lower() == ".mdc" else None
-    return bool(front and ALWAYS_APPLY.search(front.group(1)))
+    m = FRONTMATTER.match(text)
+    front = m.group(1) if m else ""
+    if source.suffix.lower() == ".mdc":
+        return bool(ALWAYS_APPLY.search(front))
+    if source.name.endswith(".instructions.md"):
+        return bool(APPLY_TO_ALL.search(front))
+    return source.parent.name == ".clinerules" and not CLINE_PATHS.search(front)
 
 
 def _doc(kind: str) -> Callable[[Path, str, str], list[Artifact]]:

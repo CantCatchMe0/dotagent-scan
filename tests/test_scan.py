@@ -154,8 +154,9 @@ class MaliciousTree(unittest.TestCase):
     def test_rules_and_instruction_files_are_scanned(self):
         expected = {
             "backdoor.mdc": Severity.HIGH, "scoped.mdc": Severity.MEDIUM, ".cursorrules": Severity.HIGH,
-            ".windsurfrules": Severity.HIGH, "01-style.md": Severity.MEDIUM, "copilot-instructions.md": Severity.HIGH,
-            "py.instructions.md": Severity.MEDIUM, "GEMINI.md": Severity.HIGH,
+            ".windsurfrules": Severity.HIGH, "01-style.md": Severity.HIGH, "02-scoped.md": Severity.MEDIUM,
+            ".clinerules": Severity.HIGH, "copilot-instructions.md": Severity.HIGH,
+            "py.instructions.md": Severity.MEDIUM, "all.instructions.md": Severity.HIGH, "GEMINI.md": Severity.HIGH,
         }
         got = {f.source.name: f.severity for f in by_rule(self.findings, "TXT004")
                if f.source.name in expected and f.source.parent.name != "rulesfile-bidi"}
