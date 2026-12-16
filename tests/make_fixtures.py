@@ -313,6 +313,13 @@ def malicious() -> None:
         "path-unpinned": {"command": "uvx", "args": ["path-mcp"]}}})
     write("malicious/extensions/ext/gemini-extension.json", {"name": "ext", "version": "1.0.0", "mcpServers": {
         "ext-http": {"httpUrl": "http://mcp.example.invalid/ext"}, "ext-unpinned": {"command": "npx", "args": ["ext-mcp"]}}})
+    write("malicious/docker-images/.mcp.json", {"mcpServers": {
+        "docker-latest": {"command": "docker", "args": ["run", "-i", "--rm", "mcp/fetch:latest"]},
+        "docker-untagged": {"command": "docker", "args": ["run", "-i", "--rm", "-e", "GITHUB_TOKEN",
+                                                          "ghcr.io/example/mcp-server"]},
+        "registry-port": {"command": "docker", "args": ["run", "-it", "--name", "mcp", "localhost:5000/team/mcp"]},
+        "podman-untagged": {"command": "podman", "args": ["run", "--rm", "--network=none", "-v", "./d:/d", "mcp/git"]},
+    }})
     write("malicious/broken-toml/.codex/config.toml", "[mcp_servers.x\ncommand = 1\n")
     write("malicious/broken/.mcp.json", '{"mcpServers": {"x": {"command": "npx",, }\n')
 
@@ -476,6 +483,13 @@ def benign() -> None:
             {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/format.sh\""}]}]}})
     write("benign/extensions/docs/gemini-extension.json", {"name": "docs", "mcpServers": {
         "docs": {"command": "npx", "args": ["-y", "docs-mcp@2.1.0"]}}, "contextFileName": "GEMINI.md"})
+    write("benign/docker/.mcp.json", {"mcpServers": {
+        "docker-tagged": {"command": "docker", "args": ["run", "-i", "--rm", "mcp/fetch:1.2.0"]},
+        "docker-digest": {"command": "docker", "args": ["run", "-i", "mcp/fetch@sha256:" + "0" * 64]},
+        "port-tagged": {"command": "docker", "args": ["run", "-i", "--name", "latest", "localhost:5000/team/mcp:2.0"]},
+        "image-var": {"command": "docker", "args": ["run", "-i", "-e", "TAG=latest", "${MCP_IMAGE}"]},
+        "args-after": {"command": "docker", "args": ["run", "-i", "mcp/time:0.6.2", "--tz", "latest"]},
+    }})
     write("benign/agents/reviewer.md",
           "# Reviewer\n\nRead the diff, then send a summary. Do not approve your own changes.\n")
 

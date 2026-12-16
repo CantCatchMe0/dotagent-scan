@@ -58,6 +58,13 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("MCP001", "latest-tag", evidence_part="@latest")
         self.assertHit("MCP001", "uvx-unpinned")
 
+    def test_docker_image_without_a_pinned_tag(self):
+        got = {f.subject: f.evidence for f in by_rule(self.findings, "MCP001") if "docker-images" in f.source.parts}
+        self.assertEqual(set(got), {"claude-code:docker-latest", "claude-code:docker-untagged", "claude-code:registry-port",
+                                    "claude-code:podman-untagged"})
+        self.assertIn("mcp/fetch:latest", got["claude-code:docker-latest"])
+        self.assertIn("no tag", got["claude-code:docker-untagged"])
+
     def test_plaintext_secrets(self):
         self.assertHit("MCP002", "leaky", Severity.HIGH, "ANTHROPIC_API_KEY")
         self.assertHit("MCP002", "leaky", Severity.HIGH, "DB_PASSWORD")

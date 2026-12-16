@@ -458,7 +458,41 @@ def _packages(s: McpServer) -> Iterable[tuple[str, str, tuple[str, str | None] |
             yield eco, spec, split_spec(eco, spec)
 
 
+# docker/podman run flags that take no value; any other flag without "=" takes the next word.
+DOCKER_BOOL_FLAGS = {"--rm", "--init", "--privileged", "--read-only", "--interactive", "--tty", "--detach",
+                     "--publish-all", "--no-healthcheck", "--oom-kill-disable", "--disable-content-trust", "--quiet"}
+
+
+def docker_image(cmd: list[str]) -> str | None:
+    """The image a `docker run` / `podman run` command starts, else None."""
+    if not cmd or base(cmd[0]) not in ("docker", "podman") or "run" not in cmd:
+        return None
+    args = cmd[cmd.index("run") + 1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("-"):
+            return a
+        boolean = "=" in a or a in DOCKER_BOOL_FLAGS or re.fullmatch(r"-[ditPq]+", a)
+        i += 1 if boolean else 2
+    return None
+
+
+def image_unpinned(image: str) -> str | None:
+    """Why an image reference floats ("no tag", ":latest"), else None. A digest pins it."""
+    if "@sha256:" in image or image.startswith("$") or "{" in image:
+        return None
+    _, colon, tag = image.rpartition(":")
+    if not colon or "/" in tag:
+        return "no tag"
+    return ":latest" if tag == "latest" else None
+
+
 def check_unpinned(s: McpServer) -> Iterable[Hit]:
+    image = docker_image(effective_argv(argv(s)))
+    why = image_unpinned(image) if image else None
+    if why:
+        yield Hit(_server_subject(s), f"{base(argv(s)[0])} run ... {image} ({why})", needle=image)
     for eco, spec, parsed in _packages(s):
         if (npm_pinned if eco == "npm" else py_pinned)(spec) is False:
             known = advisories_for(eco, parsed[0]) if parsed else []
