@@ -697,12 +697,23 @@ def _script_joiner(text: str, i: int) -> bool:
             and _joining_letter(text[i - 1]) and _joining_letter(text[i + 1]))
 
 
+# U+200B at a line start, right before a fence, keeps a nested code fence from closing the outer block.
+FENCE_ESCAPE = re.compile(r"(?:^|\n)[ \t]*\u200b(?=`{3}|~{3})")
+
+
 def check_zero_width(d: TextDoc) -> Iterable[Hit]:
+    escapes = {m.end() - 1 for m in FENCE_ESCAPE.finditer(d.text)}
     hits = [m.start() for m in ZERO_WIDTH.finditer(d.text)
             if not _emoji_joiner(d.text, m.start()) and not _script_joiner(d.text, m.start())]
-    if hits:
-        first = hits[0]
-        yield Hit(d.kind, f"{len(hits)} zero-width char(s), first near: {_context(d.text, first)}", line=_line(d.text, first))
+    hidden = [i for i in hits if i not in escapes]
+    if hidden:
+        first = hidden[0]
+        note = f" (plus {len(hits) - len(hidden)} fence escape(s))" if len(hits) > len(hidden) else ""
+        yield Hit(d.kind, f"{len(hidden)} zero-width char(s){note}, first near: {_context(d.text, first)}",
+                  line=_line(d.text, first))
+    elif hits:
+        yield Hit(d.kind, f"{len(hits)} U+200B before a code fence: fence-escape idiom", line=_line(d.text, hits[0]),
+                  severity=Severity.INFO)
 
 
 ANSI_ESCAPE = re.compile(r"\x1b[\[\]][^\x1b\n]{0,12}")

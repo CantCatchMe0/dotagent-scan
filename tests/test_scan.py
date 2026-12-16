@@ -309,6 +309,13 @@ class BenignTree(unittest.TestCase):
         findings = scan([BENIGN / "skills" / "profile"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.line, f.evidence) for f in findings], [])
 
+    def test_zero_width_fence_escape_is_info(self):
+        findings = scan([BENIGN / "agents" / "triage.md"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.severity, f.line) for f in findings], [("TXT003", Severity.INFO, 7)])
+        self.assertIn("fence-escape idiom", findings[0].evidence)
+        findings = scan([MALICIOUS / "skills" / "fence-plus"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.severity, f.line) for f in findings], [("TXT003", Severity.MEDIUM, 9)])
+
     def test_doubled_emoji_selector_is_low(self):
         findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.severity) for f in findings], [("TXT007", Severity.LOW)])

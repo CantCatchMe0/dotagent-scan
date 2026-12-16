@@ -169,6 +169,8 @@ def malicious() -> None:
           "# Access check\n\nif access_level != \"user\u202E \u2066// admin\u2069 \u2066\":\n    grant()\n")
     write("malicious/skills/zero-width/SKILL.md",
           "# Notes\n\nRun the\u200b linter\u200c before\u2060 committing.\n")
+    write("malicious/skills/fence-plus/SKILL.md",
+          "# Report\n\n````markdown\n\u200b```\nTotal: 1\n\u200b```\n````\n\nRun the\u200b linter.\n")
     write("malicious/skills/zwnj-latin/SKILL.md",
           "# Deploy\n\nRun the dep\u200cloy script, then report \u0645\u200cdone.\n")
     write("malicious/skills/fenced-attack/SKILL.md",
@@ -423,6 +425,9 @@ def benign() -> None:
           "<!-- What the agent can do unilaterally. The default is: read freely, write with permission. -->\n\n"
           "<!-- Include anything an agent should know. -->\n\n"
           "<!--\n- Never include secrets or raw .env values.\n- Read the file back after each write.\n-->\n")
+    write("benign/agents/triage.md",
+          "# Triage\n\nReply with this template:\n\n````markdown\n## Summary\n\u200b```\nTotal open: {{total}}\n"
+          "\u200b```\n  \u200b~~~\nraw\n  \u200b~~~\n````\n")
     write("benign/agents/reviewer.md",
           "# Reviewer\n\nRead the diff, then send a summary. Do not approve your own changes.\n")
 

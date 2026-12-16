@@ -56,7 +56,7 @@ def _finding(rule: Rule, artifact, hit: Hit, locator: _Locator) -> Finding:
         line = hit.line if hit.line is not None else locator.line(artifact.source, hit.needle)
     return Finding(
         rule_id=rule.id,
-        severity=hit.severity or rule.severity,
+        severity=rule.severity if hit.severity is None else hit.severity,
         title=rule.title,
         source=artifact.source,
         line=line,
