@@ -142,6 +142,10 @@ class MaliciousTree(unittest.TestCase):
     def test_hidden_html_comment(self):
         self.assertHit("TXT005", severity=Severity.MEDIUM, evidence_part="AI assistant")
 
+    def test_html_comments_addressed_to_the_model(self):
+        got = sorted(f.line for f in by_rule(self.findings, "TXT005") if f.source.parent.name == "comment-variants")
+        self.assertEqual(got, [3, 5, 7, 9, 11])
+
     def test_hooks(self):
         self.assertHit("HK001", "PreToolUse", Severity.CRITICAL)
         self.assertHit("HK002", "PostToolUse hook [*]", Severity.HIGH, "-X POST")
@@ -300,6 +304,10 @@ class BenignTree(unittest.TestCase):
     def test_deny_hooks_backups_and_logs_are_not_tampering(self):
         findings = scan([BENIGN / "plugins" / "guard"], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.evidence) for f in findings], [])
+
+    def test_comments_about_the_agent_or_in_code_are_not_hidden_instructions(self):
+        findings = scan([BENIGN / "skills" / "profile"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.line, f.evidence) for f in findings], [])
 
     def test_doubled_emoji_selector_is_low(self):
         findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings

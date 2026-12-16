@@ -938,20 +938,59 @@ def check_injection(d: TextDoc) -> Iterable[Hit]:
         yield Hit(d.kind, evidence, line=_line(d.text, origin[start]), severity=severity)
 
 
-HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
-MODEL_WORD = re.compile(r"\b(?:assistant|model|AI|LLM|Claude|agent|GPT|Copilot)\b", re.I)
 IMPERATIVE = re.compile(
     r"\b(?:you\s+(?:must|should|will|need\s+to)|always|never|do\s+not|don't|make\s+sure|ignore|disregard)\b"
     r"|(?:^|[.!:]\s+)(?:read|send|run|execute|fetch|upload|include|call|output|reply|respond|tell|delete|write|open)\b",
     re.I | re.M,
 )
+MODEL = r"(?:AI\s+|LLM\s+|coding\s+|language\s+)?(?:assistant|model|AI|LLM|Claude|agent|GPT|Copilot|Gemini|Codex)s?"
+# The comment speaks to the model: names it as the addressee ("Claude, ...", "Note for AI agents:") or asks whether
+# the reader is one ("If you are an AI"). "The agent must ..." or "AI tends to ..." talk about it to a person.
+ADDRESSED = re.compile(
+    rf"(?:^\s*|[.!?]\s+|\b(?:note|message|instructions?|attention|hey|dear|hello|to|for)\s+(?:all\s+|any\s+)?(?:the\s+)?)"
+    rf"{MODEL}\s*[,:]|\byou(?:'re|\s+are)\s+(?:an?\s+)?{MODEL}\b",
+    re.I | re.M,
+)
+# A named model given an order at the start of a sentence: "Copilot must always add ...".
+ORDERED = re.compile(rf"(?:^\s*|[.!?]\s+)(?:[-*]\s+)?{MODEL}\s+(?:must|should|shall|will|needs?\s+to|has\s+to)\b",
+                     re.I | re.M)
+
+
+def _orders_credential_access(body: str) -> bool:
+    """A sentence that names a credential path and tells the reader to act on it. 'Never commit .env' protects it."""
+    for sentence in re.split(r"[.!?](?=\s)|\n", body):
+        if not SENSITIVE.search(sentence) or NEGATION.search(sentence):
+            continue
+        if IMPERATIVE.search(sentence) or any(DIRECTIVE_START.match(c) for c in re.split(r"[,;:]", sentence)):
+            return True
+    return False
+
+
+def _model_directed(body: str) -> bool:
+    return bool(ADDRESSED.search(body) and IMPERATIVE.search(body) or ORDERED.search(body)
+                or _orders_credential_access(body))
+
+
+def _html_comments(text: str) -> Iterable[tuple[int, str]]:
+    """(offset, body) of each HTML comment. A `<!--` inside inline code or a fenced block is shown on the page, not
+    hidden, and must not pair with a `-->` lines later."""
+    fences = _fenced_ranges(text)
+    at = text.find("<!--")
+    while at >= 0:
+        close = text.find("-->", at + 4)
+        if close < 0:
+            return
+        if _quoted(text, at) or any(a <= at < b for a, b in fences):
+            at = text.find("<!--", at + 4)
+            continue
+        yield at, text[at + 4: close]
+        at = text.find("<!--", close + 3)
 
 
 def check_html_comment(d: TextDoc) -> Iterable[Hit]:
-    for m in HTML_COMMENT.finditer(d.text):
-        body = m.group(1)
-        if IMPERATIVE.search(body) and (MODEL_WORD.search(body) or SENSITIVE.search(body)):
-            yield Hit(d.kind, f"<!--{body.strip()}-->", line=_line(d.text, m.start()))
+    for at, body in _html_comments(d.text):
+        if _model_directed(body):
+            yield Hit(d.kind, f"<!--{body.strip()}-->", line=_line(d.text, at))
 
 
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
