@@ -1018,14 +1018,68 @@ def _code_spans(text: str) -> Iterable[tuple[int, str]]:
             yield m.start(1), m.group(1)
 
 
+# Hosts where anyone can publish a script anonymously, and link shorteners that hide the real host (aka.ms is
+# Microsoft's own). Gists always belong to a user, never to an organization.
+PASTE_HOSTS = ("pastebin.com", "paste.ee", "hastebin.com", "rentry.co", "dpaste.org", "termbin.com", "sprunge.us",
+               "ix.io", "paste.rs", "0x0.st", "gist.githubusercontent.com", "transfer.sh", "file.io", "temp.sh",
+               "catbox.moe", "filebin.net", "ngrok.io", "ngrok.app", "ngrok-free.app", "trycloudflare.com")
+SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "v.gd", "ow.ly", "buff.ly", "rebrand.ly", "cutt.ly",
+              "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "s.id", "lnkd.in")
+URL_IN_TEXT = re.compile(r"\b(?:https?|ftp)://[^\s'\"`<>|)]+", re.I)
+
+
+def _on(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def _risky_source(snippet: str) -> str | None:
+    """Why a one-liner's download source is suspect, else None. A vendor install script over https is not."""
+    for url in URL_IN_TEXT.findall(snippet):
+        host = (host_of(url) or "").lower().rstrip(".")
+        if not host or is_local(host):
+            continue
+        if host_ip(host):
+            return f"raw IP host {host}"
+        if url.lower().startswith("http://"):
+            return "plain http"
+        if _on(host, PASTE_HOSTS):
+            return f"paste or file-sharing host {host}"
+        if _on(host, SHORTENERS):
+            return f"URL shortener {host}"
+    return None
+
+
+def _one_liners(code: str) -> Iterable[tuple[int, str, bool]]:
+    """(offset, evidence, decodes) for each one-liner in a code span: line by line, then the whole span when the
+    download and the run sit on different lines."""
+    found_any = False
+    offset = 0
+    for line in code.splitlines(keepends=True):
+        fetched = download_exec(line)
+        found = fetched or decode_exec(line)
+        if found:
+            found_any = True
+            yield offset, found, not fetched
+        offset += len(line)
+    if not found_any:
+        fetched = download_exec(code)
+        found = fetched or decode_exec(code)
+        if found:
+            yield max(code.find(found[:40]), 0), found, not fetched
+
+
 def check_doc_download_exec(d: TextDoc) -> Iterable[Hit]:
     if d.kind not in INSTRUCTION_KINDS:
         return
     for offset, code in _code_spans(d.text):
-        found = download_exec(code) or decode_exec(code)
-        if found:
-            at = code.find(found[:40])
-            yield Hit(d.kind, found, line=_line(d.text, offset + max(at, 0)))
+        for at, found, decodes in _one_liners(code):
+            line_end = code.find("\n", at)
+            reason = "decodes and runs data" if decodes else _risky_source(code[at: None if line_end < 0 else line_end])
+            severity = Severity.LOW if not reason else Severity.HIGH if d.always_loaded else Severity.MEDIUM
+            evidence = found + (f" ({reason})" if reason else "")
+            if severity == Severity.HIGH:
+                evidence += " (TXT006: escalated, the agent loads this file in every session)"
+            yield Hit(d.kind, evidence, line=_line(d.text, offset + at), severity=severity)
 
 
 # ================================================================ hook checks
@@ -1444,7 +1498,7 @@ RULES: tuple[Rule, ...] = (
          check_wide_invisible,
          "Remove the characters; ANSI codes and variation-selector runs hide content from the person reading.",
          ("MCP03", "AST04")),
-    Rule("TXT008", M, "Instructions to run a download-and-execute one-liner", TEXT, check_doc_download_exec,
+    Rule("TXT008", L, "Instructions to run a download-and-execute one-liner", TEXT, check_doc_download_exec,
          "Do not run it; install the tool from a package manager or a pinned, checksummed release instead.",
          ("AST01", "ASI05")),
     Rule("SKL001", C, "Skill script runs downloaded or decoded code", SCRIPT, check_skill_script,

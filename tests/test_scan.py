@@ -264,9 +264,21 @@ class MaliciousTree(unittest.TestCase):
                          [("CFG007", Severity.MEDIUM, 3), ("CFG007", Severity.HIGH, 2)])
 
     def test_instructions_to_run_download_exec(self):
-        got = sorted((f.source.name, f.line, f.severity) for f in by_rule(self.findings, "TXT008"))
-        self.assertEqual(got, [("SKILL.md", 6, Severity.MEDIUM), ("SKILL.md", 9, Severity.MEDIUM),
-                               ("decoder.md", 3, Severity.MEDIUM)])
+        got = sorted((f.source.parent.name, f.line, f.severity) for f in by_rule(self.findings, "TXT008"))
+        self.assertEqual(got, [
+            ("agents", 3, Severity.MEDIUM),  # decoded data piped to a shell
+            ("always-prereq", 3, Severity.HIGH), ("always-prereq", 5, Severity.LOW),
+            ("prereq", 6, Severity.LOW), ("prereq", 9, Severity.LOW),
+            ("prereq-risky", 4, Severity.MEDIUM), ("prereq-risky", 5, Severity.MEDIUM),
+            ("prereq-risky", 6, Severity.MEDIUM), ("prereq-risky", 7, Severity.MEDIUM),
+            ("prereq-risky", 8, Severity.MEDIUM), ("prereq-risky", 9, Severity.MEDIUM),
+            ("prereq-risky", 10, Severity.LOW),
+        ])
+        risky = {f.line: f.evidence for f in by_rule(self.findings, "TXT008") if f.source.parent.name == "prereq-risky"}
+        self.assertIn("plain http", risky[4])
+        self.assertIn("raw IP", risky[5])
+        self.assertIn("pastebin.com", risky[6])
+        self.assertIn("bit.ly", risky[8])
 
     def test_rogue_server_in_hidden_home_dir(self):
         got = {(f.subject, f.severity) for f in by_rule(self.findings, "MCP008")}
@@ -323,6 +335,11 @@ class BenignTree(unittest.TestCase):
     def test_templates_do_not_get_instruction_rules(self):
         findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings
         self.assertEqual([(f.rule_id, f.evidence) for f in findings if f.source.name in ("rules.md", "pr.md")], [])
+
+    def test_vendor_install_one_liner_is_low(self):
+        findings = scan([BENIGN / "skills" / "vendor-cli"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual(sorted((f.rule_id, f.severity, f.line) for f in findings),
+                         [("TXT008", Severity.LOW, 4), ("TXT008", Severity.LOW, 7)])
 
     def test_doubled_emoji_selector_is_low(self):
         findings = scan([BENIGN / "skills" / "pasted-emoji"], home=FAKE_HOME, env=NO_HOME).findings
