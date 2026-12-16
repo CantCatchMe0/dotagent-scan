@@ -894,6 +894,68 @@ def check_credential_helper(c: AgentSettings) -> Iterable[Hit]:
         yield Hit(key, command + note, needle=f'"{key}"', severity=Severity.HIGH if high else None)
 
 
+def setting(data, dotted: str):
+    """A VS Code style setting, written flat ("a.b.c": v) or nested ({"a": {"b": ...}}) or mixed."""
+    if not dotted:
+        return data
+    if not isinstance(data, dict):
+        return None
+    parts = dotted.split(".")
+    for i in range(len(parts), 0, -1):
+        head = ".".join(parts[:i])
+        if head in data:
+            return setting(data[head], ".".join(parts[i:]))
+    return None
+
+
+# Settings that approve every tool call. Sources: code.visualstudio.com/docs/agents/reference/ai-settings
+# (chat.tools.autoApprove is the pre-1.104 name of chat.tools.global.autoApprove).
+VSCODE_AUTO_APPROVE = (
+    ("chat.tools.global.autoApprove", (True,)),
+    ("chat.tools.autoApprove", (True,)),
+    ("chat.defaultConfiguration.approvals", ("allowAll",)),
+    ("chat.permissions.default", ("autoApprove", "autopilot")),
+    ("github.copilot.chat.claudeAgent.allowDangerouslySkipPermissions", (True,)),
+)
+
+
+def _vscode_auto_approve(c: AgentSettings) -> Iterable[Hit]:
+    for key, values in VSCODE_AUTO_APPROVE:
+        value = setting(c.data, key)
+        if any(value is v if isinstance(v, bool) else value == v for v in values):
+            yield Hit(key, f"{key} = {value}", needle=key.rsplit(".", 1)[-1])
+
+
+def _codex_auto_approve(c: AgentSettings) -> Iterable[Hit]:
+    profiles = c.data.get("profiles")
+    tables = [("", c.data)] + [(f"profiles.{n}.", t) for n, t in (profiles.items() if isinstance(profiles, dict) else [])
+                               if isinstance(t, dict)]
+    for prefix, table in tables:
+        never = table.get("approval_policy") == "never"
+        open_sandbox = table.get("sandbox_mode") == "danger-full-access"
+        if never or open_sandbox:
+            key = "approval_policy" if never else "sandbox_mode"
+            shown = " + ".join(f"{k} = {table[k]}" for k in ("approval_policy", "sandbox_mode") if k in table)
+            yield Hit(prefix + key, shown, needle=key, severity=None if never and open_sandbox else Severity.MEDIUM)
+
+
+def _gemini_auto_approve(c: AgentSettings) -> Iterable[Hit]:
+    # Gemini CLI cannot enable YOLO from settings; a trusted server skips every confirmation for its tools.
+    servers = c.data.get("mcpServers")
+    for name, spec in servers.items() if isinstance(servers, dict) else []:
+        if isinstance(spec, dict) and spec.get("trust") is True:
+            yield Hit(f"mcpServers.{name}.trust", "true: every tool call to this server runs without confirmation",
+                      needle='"trust"')
+
+
+AUTO_APPROVE_BY_CLIENT = {"vscode": _vscode_auto_approve, "codex": _codex_auto_approve, "gemini": _gemini_auto_approve}
+
+
+def check_auto_approve(c: AgentSettings) -> Iterable[Hit]:
+    check = AUTO_APPROVE_BY_CLIENT.get(c.client)
+    return check(c) if check else ()
+
+
 # ================================================================ the table
 
 C, H, M, L, I = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
@@ -956,4 +1018,7 @@ RULES: tuple[Rule, ...] = (
     Rule("CFG005", M, "Credential helper command in agent settings", SETTINGS, check_credential_helper,
          "Check the command: it runs to fetch credentials, so a repository-supplied helper can steal or replace them.",
          ("MCP01", "ASI05")),
+    Rule("CFG006", H, "Agent set to approve every tool call", SETTINGS, check_auto_approve,
+         "Turn the setting off; an agent that approves its own tool calls turns one prompt injection into code execution.",
+         ("ASI03", "LLM06")),
 )

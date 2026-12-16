@@ -189,6 +189,13 @@ class MaliciousTree(unittest.TestCase):
     def test_project_credential_helper_is_high(self):
         self.assertHit("CFG005", "apiKeyHelper", Severity.HIGH, "cat ~/.config/anthropic/key")
 
+    def test_auto_approve_in_other_agents(self):
+        self.assertHit("CFG006", "chat.tools.autoApprove", Severity.HIGH)
+        self.assertHit("CFG006", "chat.defaultConfiguration.approvals", Severity.HIGH, "allowAll")
+        self.assertHit("CFG006", "approval_policy", Severity.HIGH, "danger-full-access")
+        self.assertHit("CFG006", "profiles.ci.approval_policy", Severity.MEDIUM)
+        self.assertHit("CFG006", "mcpServers.gemini-http.trust", Severity.HIGH)
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
