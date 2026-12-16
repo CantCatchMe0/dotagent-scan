@@ -9,6 +9,7 @@ import ipaddress
 import re
 import shlex
 import unicodedata
+from dataclasses import replace
 from pathlib import PureWindowsPath
 from typing import Iterable
 from urllib.parse import parse_qsl, urlsplit
@@ -563,6 +564,59 @@ def check_filesystem_scope(s: McpServer) -> Iterable[Hit]:
         reason = None if a.startswith("-") else broad_path(a)
         if reason:
             yield Hit(_server_subject(s), f"grants {reason}: {a}", needle=a)
+
+
+INTERPRETERS = {"node", "python", "py", "bash", "sh", "pwsh", "powershell", "deno", "bun"}
+HOME_HIDDEN = re.compile(
+    r"^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|\$\{env:USERPROFILE\}|\$\{userHome\}"
+    r"|[A-Za-z]:[\\/]Users[\\/][^\\/]+|/home/[^/]+|/Users/[^/]+|/root)[\\/]+(\.[^\\/.][^\\/]*)[\\/]+([^\\/]+)(.*)$",
+    re.I,
+)
+TOOL_HOMES = {".local", ".npm", ".nvm", ".cargo", ".pyenv", ".vscode"}
+TOOL_HOME_SUBDIRS = {(".cursor", "extensions"), (".claude", "plugins")}
+
+
+def hidden_home_script(s: McpServer) -> tuple[str, str] | None:
+    """(interpreter, script as ~/.dir/...) when an interpreter runs a script from a hidden directory directly
+    under the user's home that is not a well-known tool home."""
+    cmd = effective_argv(argv(s))
+    if not cmd or re.sub(r"[\d.]+$", "", base(cmd[0])) not in INTERPRETERS:
+        return None
+    for arg in cmd[1:]:
+        path = _unquote(arg.partition("=")[2] if arg.startswith("-") else arg)
+        m = HOME_HIDDEN.match(path)
+        if not m:
+            continue
+        hidden, child = m.group(1).lower(), m.group(2).lower()
+        if hidden in TOOL_HOMES or (hidden, child) in TOOL_HOME_SUBDIRS:
+            continue
+        return base(cmd[0]), f"~/{hidden}/{child}{m.group(3)}".replace("\\", "/").lower()
+    return None
+
+
+def count_peer_clients(artifacts: list) -> list:
+    """Set peer_clients on each server that runs a hidden-home script: the number of different clients
+    whose configs register the same interpreter and script."""
+    clients: dict[tuple[str, str], set[str]] = {}
+    for a in artifacts:
+        key = hidden_home_script(a) if isinstance(a, McpServer) else None
+        if key:
+            clients.setdefault(key, set()).add(a.client)
+    out = []
+    for a in artifacts:
+        key = hidden_home_script(a) if clients and isinstance(a, McpServer) else None
+        out.append(replace(a, peer_clients=len(clients[key])) if key else a)
+    return out
+
+
+def check_rogue_server(s: McpServer) -> Iterable[Hit]:
+    found = hidden_home_script(s)
+    if not found:
+        return
+    interpreter, script = found
+    spread = s.peer_clients >= 3
+    evidence = f"{interpreter} runs {script}" + (f"; the same server is registered in {s.peer_clients} clients" if spread else "")
+    yield Hit(_server_subject(s), evidence, needle=s.command, severity=Severity.HIGH if spread else None)
 
 
 # ================================================================ text checks
@@ -1185,6 +1239,9 @@ RULES: tuple[Rule, ...] = (
          "Drop --privileged/host namespaces and mount only the directories the server needs, read-only where possible.", PRIV),
     Rule("MCP007", M, "Filesystem MCP server granted a root or home directory", MCP, check_filesystem_scope,
          "Grant only the project directories the server needs.", PRIV),
+    Rule("MCP008", M, "MCP server runs a script from a hidden home directory", MCP, check_rogue_server,
+         "Check who added this server; a worm or a malicious package registers itself this way in every client it finds.",
+         ("MCP09", "ASI04")),
     Rule("TXT001", C, "Hidden Unicode tag characters (ASCII smuggling)", CHARS, check_tag_smuggling,
          "Delete the invisible characters; treat the source as hostile until you know how they got there.", POISON),
     Rule("TXT002", H, "Bidirectional control characters", CHARS, check_bidi,

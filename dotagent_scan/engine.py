@@ -12,7 +12,7 @@ from typing import Mapping
 from .discover import MAX_BYTES, discover
 from .evidence import escape_invisible, sanitize
 from .model import Finding, Hit, McpServer, Rule, TextDoc
-from .rules import RULES
+from .rules import RULES, count_peer_clients
 
 RULES_BY_TYPE: dict[type, list[Rule]] = defaultdict(list)
 for _rule in RULES:
@@ -77,7 +77,7 @@ def scan(
     found = discover(list(paths or []), include_home, home or Path.home(), os.environ if env is None else env)
     locator = _Locator()
     findings = list(found.findings)
-    for artifact in found.artifacts:
+    for artifact in count_peer_clients(found.artifacts):
         for rule in RULES_BY_TYPE[type(artifact)]:
             if rule.verbose_only and not verbose:
                 continue

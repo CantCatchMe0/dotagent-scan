@@ -21,6 +21,8 @@ MAX_BYTES = 2_000_000
 SKIP_DIRS = {"node_modules", ".git"}
 
 MCP_FILE_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json"}
+# The client that reads an MCP file by its name alone; mcp.json depends on its directory.
+MCP_FILE_CLIENTS = {".mcp.json": "claude-code", "mcp_config.json": "windsurf", "claude_desktop_config.json": "claude-desktop"}
 MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
 RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
 # Files the agent loads into every session, whatever the task.
@@ -289,7 +291,7 @@ def classify(rel: PurePath, in_skill: bool = False) -> tuple[str, str] | None:
     client = "cursor" if ".cursor" in dirs else "vscode" if ".vscode" in dirs else "project"
     parent = dirs[-1] if dirs else ""
     if name in MCP_FILE_NAMES:
-        return "mcp", client
+        return "mcp", MCP_FILE_CLIENTS.get(name, client)
     if name == "hooks.json" and parent in ("hooks", ".cursor"):
         return "hooks", client
     if name in ("settings.json", "settings.local.json") and parent == ".claude":

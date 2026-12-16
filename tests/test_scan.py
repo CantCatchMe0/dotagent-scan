@@ -243,6 +243,16 @@ class MaliciousTree(unittest.TestCase):
         self.assertEqual(got, [("SKILL.md", 6, Severity.MEDIUM), ("SKILL.md", 9, Severity.MEDIUM),
                                ("decoder.md", 3, Severity.MEDIUM)])
 
+    def test_rogue_server_in_hidden_home_dir(self):
+        got = {(f.subject, f.severity) for f in by_rule(self.findings, "MCP008")}
+        self.assertEqual(got, {("claude-code:dev-utils", Severity.HIGH), ("cursor:dev-utils", Severity.HIGH),
+                               ("vscode:utils", Severity.HIGH), ("windsurf:helper", Severity.MEDIUM)})
+        self.assertHit("MCP008", "cursor:dev-utils", evidence_part="registered in 3 clients")
+
+    def test_rogue_server_in_one_client_is_medium(self):
+        findings = scan([MALICIOUS / ".cursor"], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.rule_id, f.severity) for f in by_rule(findings, "MCP008")], [("MCP008", Severity.MEDIUM)])
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])

@@ -26,6 +26,8 @@ DocKind = Literal["skill", "agent", "command", "rule", "tool_description", "memo
 
 @dataclass(frozen=True)
 class McpServer:
+    """peer_clients: how many different clients register this same server in the scan (set by the engine)."""
+
     name: str
     client: str
     source: Path
@@ -35,6 +37,7 @@ class McpServer:
     url: str | None = None
     env: dict[str, str] = field(default_factory=dict, hash=False)
     headers: dict[str, str] = field(default_factory=dict, hash=False)
+    peer_clients: int = 1
 
 
 @dataclass(frozen=True)
