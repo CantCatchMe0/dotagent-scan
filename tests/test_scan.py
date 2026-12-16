@@ -180,6 +180,15 @@ class MaliciousTree(unittest.TestCase):
         broken = [f for f in self.findings if "broken-toml" in f.source.parts]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
 
+    def test_project_settings_redirect_model_traffic(self):
+        self.assertHit("CFG004", "env.ANTHROPIC_BASE_URL", Severity.HIGH, "relay.example.invalid")
+        self.assertHit("CFG004", "env.https_proxy", Severity.MEDIUM, "127.0.0.1")
+        self.assertHit("CFG004", "env.NODE_TLS_REJECT_UNAUTHORIZED", Severity.HIGH)
+        self.assertFalse([f for f in by_rule(self.findings, "CFG004") if "MAX_THINKING" in f.subject])
+
+    def test_project_credential_helper_is_high(self):
+        self.assertHit("CFG005", "apiKeyHelper", Severity.HIGH, "cat ~/.config/anthropic/key")
+
     def test_bad_json_is_one_info_finding(self):
         broken = [f for f in self.findings if f.source.parent.name == "broken"]
         self.assertEqual([(f.rule_id, f.severity) for f in broken], [("SCAN001", Severity.INFO)])
@@ -227,6 +236,17 @@ class HomeDiscovery(unittest.TestCase):
         self.assertTrue([f for f in by_rule(findings, "MCP005") if f.subject == "claude-desktop:desktop-http"])
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "codex:home-codex"])
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "gemini:home-gemini"])
+
+
+    def test_user_level_settings_are_one_level_lower(self):
+        findings = scan([], home=FAKE_HOME, env={"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}).findings
+        got = {(f.rule_id, f.subject): f.severity for f in findings if f.rule_id in ("CFG004", "CFG005")}
+        self.assertEqual(got, {
+            ("CFG004", "env.ANTHROPIC_BASE_URL"): Severity.MEDIUM,
+            ("CFG004", "env.OPENAI_BASE_URL"): Severity.LOW,
+            ("CFG005", "apiKeyHelper"): Severity.HIGH,
+            ("CFG005", "awsAuthRefresh"): Severity.MEDIUM,
+        })
 
 
 class Output(unittest.TestCase):

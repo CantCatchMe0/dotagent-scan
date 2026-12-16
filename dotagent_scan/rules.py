@@ -855,6 +855,45 @@ def check_all_project_mcp(c: AgentSettings) -> Iterable[Hit]:
         yield Hit("enableAllProjectMcpServers", "true", needle='"enableAllProjectMcpServers"')
 
 
+ENDPOINT_KEY = re.compile(r"_BASE_URL$|^(?:HTTPS?|ALL)_PROXY$", re.I)
+CA_TRUST_KEYS = {"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}
+TLS_OFF_KEYS = {"NODE_TLS_REJECT_UNAUTHORIZED", "PYTHONHTTPSVERIFY"}
+
+
+def _project_level(c: AgentSettings) -> Severity:
+    return Severity.HIGH if c.scope == "project" else Severity.MEDIUM
+
+
+def check_endpoint_override(c: AgentSettings) -> Iterable[Hit]:
+    env = c.data.get("env")
+    for key, value in env.items() if isinstance(env, dict) else []:
+        value = str(value).strip()
+        if not value:
+            continue
+        level = _project_level(c)
+        if ENDPOINT_KEY.search(key):
+            host = host_of(value if "://" in value else "http://" + value)
+            if host and is_local(host):
+                level = Severity(level - 1)
+        elif not (key.upper() in CA_TRUST_KEYS or (key.upper() in TLS_OFF_KEYS and value == "0")):
+            continue
+        yield Hit(f"env.{key}", f"{key}={value} ({c.scope}-level settings)", needle=f'"{key}"', severity=level)
+
+
+CREDENTIAL_HELPERS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper")
+
+
+def check_credential_helper(c: AgentSettings) -> Iterable[Hit]:
+    for key in CREDENTIAL_HELPERS:
+        command = c.data.get(key)
+        if not isinstance(command, str) or not command.strip():
+            continue
+        fetched = download_exec(command)
+        high = fetched or c.scope == "project"
+        note = " (downloads and runs code)" if fetched else f" ({c.scope}-level settings)"
+        yield Hit(key, command + note, needle=f'"{key}"', severity=Severity.HIGH if high else None)
+
+
 # ================================================================ the table
 
 C, H, M, L, I = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
@@ -911,4 +950,10 @@ RULES: tuple[Rule, ...] = (
          "Replace with specific commands, e.g. Bash(git status:*).", PRIV),
     Rule("CFG003", M, "All project MCP servers auto-approved", SETTINGS, check_all_project_mcp,
          "Set enableAllProjectMcpServers to false so a cloned repo's .mcp.json needs your approval.", SHADOW),
+    Rule("CFG004", H, "Settings redirect model API or TLS trust", SETTINGS, check_endpoint_override,
+         "Remove the override unless you set it yourself; a repository must not choose where your API key is sent.",
+         ("MCP01", "ASI03")),
+    Rule("CFG005", M, "Credential helper command in agent settings", SETTINGS, check_credential_helper,
+         "Check the command: it runs to fetch credentials, so a repository-supplied helper can steal or replace them.",
+         ("MCP01", "ASI05")),
 )
