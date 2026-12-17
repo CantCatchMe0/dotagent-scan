@@ -183,7 +183,7 @@ def _entry(a: Artifact, path: str, salt: str) -> tuple[str, Item] | None:
     if isinstance(a, McpServer):
         return f"mcp|{_seg(a.client)}|{p}|{_seg(a.name)}", _server(a, salt)
     if isinstance(a, Hook):
-        return f"hook|{p}|{_seg(a.event)}|{_seg(a.matcher or '')}", _hook(a, salt)
+        return f"hook|{p}|{_seg(a.event)}|{_seg(a.matcher or '')}|{mac(salt, a.command)[:16]}", _hook(a, salt)
     if isinstance(a, AgentSettings):
         return f"settings|{p}", _settings(a, salt)
     if isinstance(a, TextDoc):
@@ -196,9 +196,9 @@ def _entry(a: Artifact, path: str, salt: str) -> tuple[str, Item] | None:
 
 
 def snapshot(artifacts: list[Artifact], anchors: list[Anchor], salt: str, created: str) -> Snapshot:
-    """Items keyed by identity. A hook key ends in |<n>, its index among the file's hooks with the same
-    event and matcher. Any other key seen again in the scan (tool descriptions in one file, a server name in
-    two projects of ~/.claude.json) gets |1, |2, ... in discovery order."""
+    """Items keyed by identity. A hook is known by its file, event, matcher and command, so reordering
+    hooks moves nothing. A key seen again in the scan (the same hook twice, tool descriptions in one file, a
+    server name in two projects of ~/.claude.json) gets |1, |2, ... in discovery order."""
     items: dict[str, Item] = {}
     seen: Counter = Counter()
     for a in artifacts:
@@ -208,7 +208,7 @@ def snapshot(artifacts: list[Artifact], anchors: list[Anchor], salt: str, create
         key, item = entry
         n = seen[key]
         seen[key] += 1
-        items[f"{key}|{n}" if n or isinstance(a, Hook) else key] = item
+        items[f"{key}|{n}" if n else key] = item
     return {"version": VERSION, "tool": f"dotagent-scan {__version__}", "created": created, "salt": salt,
             "items": items}
 
@@ -217,8 +217,9 @@ def snapshot(artifacts: list[Artifact], anchors: list[Anchor], salt: str, create
 
 
 def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list[Drift]:
-    """Every item whose digest differs, plus added and removed ones. peers is set on each added MCP
-    server: how many clients had a server with the same launch command added in this scan."""
+    """Every item whose digest differs, plus added and removed ones. In one file, a hook group (event and
+    matcher) that lost exactly one command and gained one is reported as that hook changed. peers is set on
+    each added MCP server: how many clients had a server with the same launch command added in this scan."""
     before, after = old["items"], new["items"]
     drifts = []
     for key in sorted(before.keys() | after.keys()):
@@ -226,6 +227,8 @@ def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list
         if b and a and b["digest"] == a["digest"]:
             continue
         drifts.append(Drift(locate(key_path(key)), key, (a or b)["kind"], key_subject(key), b, a))
+    drifts = _pair(drifts, "hook", lambda d: tuple(d.key.split("|")[1:4]), single=True)
+
     def launch(d: Drift) -> tuple | None:
         return tuple(launch_words(d.after["fields"])) if d.kind == "mcp" and d.change == "added" else None
 
@@ -234,6 +237,25 @@ def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list
         if launch(d):
             clients[launch(d)].add(d.key.split("|")[1])
     return [replace(d, peers=len(clients[launch(d)])) if launch(d) else d for d in drifts]
+
+
+def _pair(drifts: list[Drift], kind: str, group: Callable[[Drift], tuple], single: bool = False) -> list[Drift]:
+    """Join removed and added items of kind in the same group, one to one in key order, into one changed
+    Drift (before from the removed item). single: pair only a group with exactly one of each."""
+    removed: dict[tuple, list[Drift]] = defaultdict(list)
+    added: dict[tuple, list[Drift]] = defaultdict(list)
+    for d in drifts:
+        if d.kind == kind and d.change != "changed":
+            (removed if d.change == "removed" else added)[group(d)].append(d)
+    joined: dict[str, Drift] = {}
+    gone: set[str] = set()
+    for g in removed.keys() & added.keys():
+        if single and (len(removed[g]), len(added[g])) != (1, 1):
+            continue
+        for old, new in zip(removed[g], added[g]):
+            joined[new.key] = replace(new, before=old.before, renamed_from=old.subject)
+            gone.add(old.key)
+    return [joined.get(d.key, d) for d in drifts if d.key not in gone]
 
 
 # ---------------------------------------------------------------- file boundary

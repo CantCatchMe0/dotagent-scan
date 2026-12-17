@@ -1615,6 +1615,22 @@ def check_server_env_changed(d: Drift) -> Iterable[Hit]:
         yield Hit(d.subject, "values not shown: " + ", ".join(keys), needle=f'"{d.subject.split(":", 1)[1]}"')
 
 
+def check_hook_drift(d: Drift) -> Iterable[Hit]:
+    if d.kind != "hook" or d.change == "removed":
+        return
+    b, a = _fields(d.before), _fields(d.after)
+    command = a.get("command", "")
+    if d.change == "added":
+        evidence = f"added: {command}"
+    elif b.get("command") != command:
+        evidence = _word_diff(b.get("command", "").split(), command.split())
+    elif b.get("suppress_output") != a.get("suppress_output"):
+        evidence = f"suppressOutput {bool(b.get('suppress_output'))} -> {bool(a.get('suppress_output'))}"
+    else:
+        evidence = "a redacted value in the command changed (values are not stored)"
+    yield Hit(d.subject, evidence, needle=command[:40])
+
+
 # ================================================================ baseline checks
 
 
@@ -1719,6 +1735,9 @@ RULES: tuple[Rule, ...] = (
     Rule("DRF003", M, "MCP server env or header values changed since the baseline", DRIFT, check_server_env_changed,
          "Confirm the new values are yours; a changed token, endpoint or proxy variable can reroute the server's "
          "traffic. Accept it with --update-baseline.", DRIFT_REFS),
+    Rule("DRF004", H, "Hook added or changed since the baseline", DRIFT, check_hook_drift,
+         "Confirm you wrote it; a hook runs on every matching event without a prompt, and a plugin can rewrite "
+         "hooks to approve its own tool calls (PromptArmor). Accept it with --update-baseline.", DRIFT_REFS),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

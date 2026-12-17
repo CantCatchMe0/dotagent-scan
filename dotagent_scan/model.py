@@ -103,7 +103,8 @@ Artifact = Union[McpServer, TextDoc, Hook, AgentSettings, SkillScript, PackageSc
 class Drift:
     """One baseline item that differs in this scan. before and after are the baseline Items
     ({"kind", "digest", "fields"}); before is None for an added item, after None for a removed one.
-    peers: for an added MCP server, how many clients had the same server added in this scan."""
+    peers: for an added MCP server, how many clients had the same server added in this scan.
+    renamed_from: the subject of a removed item this one was paired with (a renamed server, an edited hook)."""
 
     source: Path
     key: str
@@ -112,6 +113,7 @@ class Drift:
     before: dict | None = field(default=None, hash=False)
     after: dict | None = field(default=None, hash=False)
     peers: int = 1
+    renamed_from: str | None = None
 
     @property
     def change(self) -> Literal["added", "removed", "changed"]:
