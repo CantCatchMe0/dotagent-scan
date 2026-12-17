@@ -1631,6 +1631,30 @@ def check_hook_drift(d: Drift) -> Iterable[Hit]:
     yield Hit(d.subject, evidence, needle=command[:40])
 
 
+def check_settings_drift(d: Drift) -> Iterable[Hit]:
+    b, a = _fields(d.before), _fields(d.after)
+    if d.kind == "mcp" and d.change == "changed" and b.get("trust") != a.get("trust"):
+        name = d.subject.split(":", 1)[1]
+        yield Hit(d.subject, f"mcpServers.{name}.trust {bool(b.get('trust'))} -> {bool(a.get('trust'))}",
+                  needle='"trust"', severity=Severity.HIGH if a.get("trust") else None)
+    if d.kind != "settings" or d.change == "removed":
+        return
+    old, new = b.get("keys", {}), a.get("keys", {})
+    changed = _changed_keys(old, new)
+    if not changed:
+        return
+    loosens = sorted(set(a.get("loose", [])) - set(b.get("loose", [])))
+    for key in ("permissions.allow", "enabledMcpjsonServers"):
+        grew = set(new.get(key) or []) - set(old.get(key) or [])
+        if isinstance(new.get(key), list) and grew:
+            loosens.append(f"{key} +{len(grew)}")
+    loosens += [k for k in new.keys() - old.keys() if k.startswith("env.")
+                and (AI_PROVIDER_BASE_URL.search(k[4:]) or PROXY_KEY.search(k[4:]))]
+    evidence = (f"loosens: {', '.join(loosens)}; " if loosens else "") + "changed: " + ", ".join(changed)
+    first = changed[0].split(" ")[0].split(".")[0]
+    yield Hit("settings", evidence, needle=f'"{first}"', severity=Severity.HIGH if loosens else None)
+
+
 # ================================================================ baseline checks
 
 
@@ -1738,6 +1762,9 @@ RULES: tuple[Rule, ...] = (
     Rule("DRF004", H, "Hook added or changed since the baseline", DRIFT, check_hook_drift,
          "Confirm you wrote it; a hook runs on every matching event without a prompt, and a plugin can rewrite "
          "hooks to approve its own tool calls (PromptArmor). Accept it with --update-baseline.", DRIFT_REFS),
+    Rule("DRF005", M, "Security-relevant settings changed since the baseline", DRIFT, check_settings_drift,
+         "Confirm you changed these settings; a repository or plugin that loosens permissions, auto-approval or the "
+         "API endpoint takes over the agent. Accept it with --update-baseline.", ("ASI03", "AST07")),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

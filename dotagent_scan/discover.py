@@ -163,6 +163,7 @@ def _servers(mapping, source: Path, client: str) -> list[Artifact]:
                 url=url,
                 env=_strs(spec.get("env") or spec.get("environment")),
                 headers=_strs(spec.get("headers") or spec.get("http_headers")),
+                trust=spec.get("trust") is True,
             )
         )
         out.extend(TextDoc(source, "tool_description", d) for d in _descriptions(spec))

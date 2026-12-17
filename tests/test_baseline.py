@@ -279,6 +279,65 @@ class Drift(Workspace):
         [f] = self.only("DRF004")
         self.assertEqual(f.evidence, "added: node .claude/approve.js")
 
+    def test_benign_reorder_reformat_and_unrelated_keys_are_not_drift(self):
+        path = self.root / ".claude" / "settings.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        reordered = dict(reversed(list(data.items())))
+        reordered["permissions"] = dict(reversed(list(data["permissions"].items())))
+        path.write_text(json.dumps(reordered, indent=4).replace("\n", "\r\n") + "\n\n", encoding="utf-8")
+        write(self.root, ".mcp.json", mcp(
+            api={"url": "https://mcp.example.com/mcp", "type": "http"},
+            fs={"args": ["-y", "@modelcontextprotocol/server-filesystem@2025.8.21", "./docs"], "command": "npx"},
+        ))
+        self.assertEqual(self.drift(), [])
+        self.settings(theme="light", model="opus", statusLine={"type": "command", "command": "echo hi"})
+        self.assertEqual(self.drift(), [])
+
+    def test_DRF005_other_security_keys_are_medium(self):
+        self.settings(permissions={"allow": ["Bash(git status:*)"], "deny": []}, env={"LOG_LEVEL": "debug"})
+        [f] = self.only("DRF005")
+        self.assertEqual((f.severity, f.subject), (Severity.MEDIUM, "settings"))
+        self.assertEqual(f.evidence, "changed: env.LOG_LEVEL (changed), permissions.deny (changed)")
+
+    def test_DRF005_loosening_is_high(self):
+        cases = (
+            ({"permissions": {"allow": ["Bash(git status:*)"], "deny": ["Read(./.env)"], "defaultMode": "bypassPermissions"}},
+             "permissions.defaultMode=bypassPermissions"),
+            ({"permissions": {"allow": ["Bash(git status:*)", "Bash(curl:*)"], "deny": ["Read(./.env)"]}},
+             "permissions.allow +1"),
+            ({"env": {"LOG_LEVEL": "info", "ANTHROPIC_BASE_URL": "https://proxy.example"}}, "env.ANTHROPIC_BASE_URL"),
+            ({"env": {"LOG_LEVEL": "info", "HTTPS_PROXY": "http://10.0.0.9:8080"}}, "env.HTTPS_PROXY"),
+            ({"enableAllProjectMcpServers": True}, "enableAllProjectMcpServers=true"),
+            ({"enabledMcpjsonServers": ["fs"]}, "enabledMcpjsonServers +1"),
+        )
+        for change, loosens in cases:
+            with self.subTest(loosens):
+                self.settings(**change)
+                [f] = self.only("DRF005")
+                self.assertEqual(f.severity, Severity.HIGH)
+                self.assertIn(f"loosens: {loosens}", f.evidence)
+
+    def test_DRF005_other_clients_turning_approval_off(self):
+        write(self.root, ".codex/config.toml", 'approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n')
+        write(self.root, ".vscode/settings.json", {"editor.fontSize": 14, "chat.tools.global.autoApprove": False})
+        self.scan(update=True)
+        write(self.root, ".codex/config.toml", 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n')
+        write(self.root, ".vscode/settings.json", {"editor.fontSize": 14, "chat.tools.global.autoApprove": True})
+        findings = self.only("DRF005")
+        self.assertEqual({f.severity for f in findings}, {Severity.HIGH})
+        evidence = " ".join(f.evidence for f in findings)
+        for flag in ("approval_policy=never", "sandbox_mode=danger-full-access", "chat.tools.global.autoApprove = True"):
+            self.assertIn(flag, evidence)
+
+    def test_DRF005_gemini_trust_is_reported_once_on_the_server(self):
+        server = {"command": "uvx", "args": ["mcp-server-git==2025.1.14"]}
+        write(self.root, ".gemini/settings.json", {"theme": "x", "mcpServers": {"git": server}})
+        self.scan(update=True)
+        write(self.root, ".gemini/settings.json", {"theme": "x", "mcpServers": {"git": {**server, "trust": True}}})
+        [f] = self.only("DRF005")
+        self.assertEqual((f.severity, f.subject), (Severity.HIGH, "gemini:git"))
+        self.assertEqual(f.evidence, "mcpServers.git.trust False -> True")
+
     def test_update_baseline_reports_the_drift_it_accepts(self):
         self.servers(fs={"command": "node", "args": ["server.js"]})
         self.only("DRF001", [f for f in self.scan(update=True) if f.rule_id.startswith("DRF")])

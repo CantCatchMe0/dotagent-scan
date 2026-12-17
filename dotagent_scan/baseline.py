@@ -32,9 +32,10 @@ from .evidence import redact, redact_inline
 from .model import AgentSettings, Artifact, Drift, Hook, McpServer, PackageScript, SkillScript, TextDoc
 from .rules import (
     CREDENTIAL_HELPERS,
-    RULES,
     VSCODE_AUTO_APPROVE,
     argv,
+    check_auto_approve,
+    check_bypass,
     effective_argv,
     launch_words,
     runner_packages,
@@ -53,7 +54,6 @@ Anchor = tuple[str, Path]
 SETTINGS_KEYS = ("enableAllProjectMcpServers", "enabledMcpjsonServers", "skipDangerousModePermissionPrompt",
                  *CREDENTIAL_HELPERS, "approval_policy", "sandbox_mode", "profiles")
 VSCODE_APPROVE_KEY = re.compile(r"^chat\.tools\..*autoapprove", re.I)
-SETTINGS_RULES = tuple(r for r in RULES if AgentSettings in r.applies_to)
 
 
 class BaselineError(Exception):
@@ -134,8 +134,10 @@ def _server(s: McpServer, salt: str) -> Item:
         "env": {k: mac(salt, v) for k, v in s.env.items()},
         "headers": {k: mac(salt, v) for k, v in s.headers.items()},
         "packages": [f"{found[0]}:{clean(spec)}" for spec in found[1]] if found else [],
+        "trust": s.trust,
     }
-    return {"kind": "mcp", "digest": mac(salt, {**raw, "env": s.env, "headers": s.headers}), "fields": _compact(fields)}
+    digest = mac(salt, {**raw, "env": s.env, "headers": s.headers, "trust": s.trust})
+    return {"kind": "mcp", "digest": digest, "fields": _compact(fields)}
 
 
 def _hook(h: Hook, salt: str) -> Item:
@@ -149,8 +151,8 @@ def _text(kind: str, text: str, salt: str, always_loaded: bool = False) -> Item:
 
 
 def settings_values(data: dict) -> dict:
-    """The security-relevant settings, flattened to dotted names. Hooks and MCP server definitions are
-    left out: each hook and server is its own item."""
+    """The security-relevant settings, flattened to dotted names. Hooks and MCP servers (with Gemini's
+    per-server trust) are left out: each hook and server is its own item."""
     out: dict = {}
     for group in ("permissions", "env"):
         value = data.get(group)
@@ -164,18 +166,32 @@ def settings_values(data: dict) -> dict:
         if value is not None:
             out[key] = value
     out.update((k, v) for k, v in data.items() if VSCODE_APPROVE_KEY.search(k))
-    servers = data.get("mcpServers")
-    for name, spec in servers.items() if isinstance(servers, dict) else []:
-        if isinstance(spec, dict) and "trust" in spec:
-            out[f"mcpServers.{name}.trust"] = spec["trust"]
     return out
+
+
+def loose_settings(c: AgentSettings) -> list[str]:
+    """The settings that switch approval off, as "name=value" flags: permission bypass, all project MCP
+    servers enabled, VS Code auto-approve, Codex approval_policy never or sandbox danger-full-access."""
+    flags = [f"{hit.subject}={hit.evidence}" for hit in check_bypass(c)]
+    if c.data.get("enableAllProjectMcpServers") is True:
+        flags.append("enableAllProjectMcpServers=true")
+    if c.client == "vscode":
+        flags += [hit.evidence for hit in check_auto_approve(c)]
+    profiles = c.data.get("profiles")
+    tables = [("", c.data)] + [(f"profiles.{n}.", t) for n, t in (profiles.items() if isinstance(profiles, dict) else [])
+                               if isinstance(t, dict)]
+    for prefix, table in tables:
+        for key, value in (("approval_policy", "never"), ("sandbox_mode", "danger-full-access")):
+            if table.get(key) == value:
+                flags.append(f"{prefix}{key}={value}")
+    return sorted(flags)
 
 
 def _settings(c: AgentSettings, salt: str) -> Item:
     keys = {k: sorted(mac(salt, e) for e in v) if isinstance(v, list) else mac(salt, v)
             for k, v in settings_values(c.data).items()}
-    risk = sorted({f"{r.id} {hit.subject}" for r in SETTINGS_RULES for hit in r.check(c)})
-    return {"kind": "settings", "digest": mac(salt, keys), "fields": _compact({"keys": keys, "risk": risk})}
+    fields = {"keys": keys, "loose": loose_settings(c)}
+    return {"kind": "settings", "digest": mac(salt, keys), "fields": _compact(fields)}
 
 
 def _entry(a: Artifact, path: str, salt: str) -> tuple[str, Item] | None:

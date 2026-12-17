@@ -28,7 +28,8 @@ DocKind = Literal["skill", "agent", "command", "rule", "tool_description", "memo
 
 @dataclass(frozen=True)
 class McpServer:
-    """peer_clients: how many different clients register this same server in the scan (set by the engine)."""
+    """peer_clients: how many different clients register this same server in the scan (set by the engine).
+    trust: the config skips confirmation for this server's tool calls (Gemini CLI "trust": true)."""
 
     name: str
     client: str
@@ -40,6 +41,7 @@ class McpServer:
     env: dict[str, str] = field(default_factory=dict, hash=False)
     headers: dict[str, str] = field(default_factory=dict, hash=False)
     peer_clients: int = 1
+    trust: bool = False
 
 
 @dataclass(frozen=True)
