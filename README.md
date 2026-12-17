@@ -67,18 +67,19 @@ Findings appear under Security, Code scanning, ranked by severity: critical and 
 
 Home locations (missing files are skipped):
 
-- Claude Code: `~/.claude.json` (`mcpServers` and `projects.*.mcpServers`), `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/CLAUDE.md`, markdown under `~/.claude/{agents,commands,rules,skills}`, memory files under `~/.claude/projects/*/memory`, and installed plugins under `~/.claude/plugins/cache` (MCP configs, `hooks/hooks.json`, skills, agents, commands, rules).
+- Claude Code: `~/.claude.json` (`mcpServers` and `projects.*.mcpServers`), `~/.claude/settings.json` and `~/.claude/settings.local.json` (settings, hooks, and any `mcpServers`), `~/.claude/CLAUDE.md`, markdown under `~/.claude/{agents,commands,rules,skills}`, memory files under `~/.claude/projects/*/memory`, and installed plugins under `~/.claude/plugins/cache` (MCP configs, `hooks/hooks.json`, skills, agents, commands, rules).
 - Claude Desktop: `%APPDATA%\Claude\claude_desktop_config.json`, or `~/Library/Application Support/Claude/` on macOS.
 - Cursor: `~/.cursor/mcp.json`, `~/.cursor/hooks.json`.
 - VS Code: `%APPDATA%\Code\User\mcp.json` (`servers`) and `settings.json` (`mcp.servers`). Comments and trailing commas are accepted.
 - VS Code settings: `%APPDATA%\Code\User\settings.json` (or the macOS equivalent) is also read for auto-approve keys.
-- Windsurf: `~/.codeium/windsurf/mcp_config.json`.
+- Windsurf: `~/.codeium/windsurf/mcp_config.json` and `~/.windsurf/mcp.json`.
+- Continue: `~/.continue/config.json` (`experimental.modelContextProtocolServers` with its `transport` objects, and `mcpServers` as a list or a mapping) and `~/.continue/mcpServers/*.json`. The YAML forms (`config.yaml`, `.continue/mcpServers/*.yaml`) are not read.
 - Codex CLI: `~/.codex/config.toml` (`[mcp_servers.<name>]`, `approval_policy`, `sandbox_mode`, `[profiles.<name>]`) and `~/.codex/AGENTS.md`.
 - Gemini CLI: `~/.gemini/settings.json` (`mcpServers`) and `~/.gemini/GEMINI.md`.
 
 With `--path`, every file in the tree is matched by name:
 
-- MCP configs: `.mcp.json`, `mcp.json`, `mcp_config.json`, `claude_desktop_config.json`.
+- MCP configs: `.mcp.json`, `mcp.json`, `mcp_config.json`, `claude_desktop_config.json`, `.continue/config.json`, `.continue/mcpServers/*.json`. An `mcp.json` under `.cursor`, `.vscode`, `.windsurf` or `.continue` is attributed to that client.
 - Plugin and extension manifests: `plugin.json` (`.claude-plugin/`, `.cursor-plugin/`, `.codex-plugin/` or bare) for `mcpServers` and `hooks`, given inline, as a path to a JSON file inside the plugin, or as a list of both; `gemini-extension.json` for `mcpServers`. A path that leaves the plugin is not read.
 - Hooks and settings: `hooks/hooks.json`, `.cursor/hooks.json`, `.claude/settings*.json`, `.vscode/settings.json`, `.gemini/settings.json`, `.codex/config.toml`.
 - Instruction and rules files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `.clinerules` (file or directory), `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, and `.md`/`.mdc` files under `agents`, `commands`, `rules`, `skills` or `memory` directories. Markdown under `skills/<name>/assets/` or a `templates` directory is read as a template: a file a skill fills in, not instructions. Templates get the invisible-character rules, TXT004 and TXT005, but not TXT008.
@@ -116,7 +117,7 @@ Each finding carries `refs`: OWASP MCP Top 10 (`MCPnn`), Top 10 for Agentic Appl
 | HK003 | HIGH | A hook writes `settings*.json`, `.mcp.json`, `mcp.json` or `hooks.json` (redirect, `tee`, `Set-Content`/`Add-Content`/`Out-File`/`New-Item` by `-Path`, `-FilePath` or `-LiteralPath`, `cp`/`mv`/`Copy-Item`/`Move-Item` by `-Destination` or position, including into an agent's dot directory, through a variable, or inside `powershell -Command "..."`; `sed -i`), prints a `permissionDecision` of `allow`/`approve` (or a legacy `"decision": "approve"`), or prints `"suppressOutput": true` alongside HK001/HK002/HK003 behavior. Logs under `.claude/` and `deny`/`block` decisions are fine. | ASI03, ASI10 |
 | CFG001 | HIGH | `permissions.defaultMode` is `bypassPermissions`, or `skipDangerousModePermissionPrompt` is set. | MCP02, ASI03, LLM06 |
 | CFG002 | MEDIUM | The allow list contains blanket shell access: `Bash`, `Bash(*)`, `PowerShell(*)`. | MCP02, ASI03, LLM06 |
-| CFG003 | MEDIUM | `enableAllProjectMcpServers` auto-approves the `.mcp.json` of any repository you open. | MCP09, ASI04 |
+| CFG003 | MEDIUM / LOW | `enableAllProjectMcpServers` auto-approves the `.mcp.json` of any repository you open (MEDIUM). A non-empty `enabledMcpjsonServers` pre-approves the named servers from a project's `.mcp.json`: MEDIUM in a project's shared `.claude/settings.json`, where the repository approves its own servers (CVE-2025-59536), LOW in user settings or the personal `.claude/settings.local.json`. The evidence lists the server names. | MCP09, ASI04 |
 | CFG004 | HIGH / MEDIUM / LOW | A settings `env` block sends model traffic or TLS trust elsewhere: an AI-provider base URL (`ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `AZURE_OPENAI_`, `GEMINI_`, `GOOGLE_GEMINI_`, `MISTRAL_`, `GROQ_`, `DEEPSEEK_`, `XAI_`, `OPENROUTER_` ... `BASE_URL`), `HTTP(S)_PROXY`/`ALL_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` (CVE-2026-21852). HIGH in a project-level file, MEDIUM in a user-level one, LOW for a loopback URL. | MCP01, ASI03 |
 | CFG005 | MEDIUM / HIGH | A credential helper command (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`). HIGH in a project-level file or when the command downloads and runs code. | MCP01, ASI05 |
 | CFG006 | HIGH / MEDIUM | An agent approves every tool call: VS Code `chat.tools.global.autoApprove` (or the older `chat.tools.autoApprove`), `chat.defaultConfiguration.approvals: allowAll`, `chat.permissions.default: autoApprove/autopilot`, `github.copilot.chat.claudeAgent.allowDangerouslySkipPermissions`, Codex `approval_policy = "never"` with `sandbox_mode = "danger-full-access"` at the top level or in a profile (either alone is MEDIUM), Gemini CLI `mcpServers.<x>.trust: true` (MEDIUM). | ASI03, LLM06 |
@@ -155,7 +156,7 @@ See [docs/threat-model.md](docs/threat-model.md) for the documented attacks this
 - MCP009's advisory table is small and offline. It knows only the entries listed above and is refreshed per release; it is not a substitute for a dependency audit.
 - Injection detection is pattern based and tuned for precision. Paraphrased or non-English instructions will get through.
 - It does not verify that a matched token is live, and it does not read secrets from files referenced by path.
-- `enabledMcpjsonServers` (the per-server form of CFG003, also used in CVE-2025-59536) is not checked yet.
+- Continue's YAML configs (`config.yaml`, `.continue/mcpServers/*.yaml`) are not read; the scanner uses only the standard library, which has no YAML parser.
 - Not covered yet: drift or rug-pull detection against a saved baseline (planned for v3 as `--baseline`), toxic tool-combination analysis (an untrusted-input server plus private data plus an exfiltration sink), `.dxt`/`.mcpb` extension manifests, MCP sampling abuse (needs a live server), and trust-bypass artifacts in repositories (a `.git` file pointing outside the tree, case-variant config directories, symlinked configs).
 
 ## License
