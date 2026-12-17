@@ -20,6 +20,7 @@ Or clone the repo and run it in place with `python -m dotagent_scan`.
 dotagent-scan                         # scan the default home locations
 dotagent-scan --path C:\code\repo     # scan a project tree, e.g. before trusting a cloned repo
 dotagent-scan --path DIR --include-home --json
+dotagent-scan --baseline ~/agent-baseline.json   # also report what changed since the last accepted state
 ```
 
 The exit code is 1 when any finding is at or above `--fail-on` (default `high`), so it can gate CI.
@@ -32,6 +33,8 @@ The exit code is 1 when any finding is at or above `--fail-on` (default `high`),
 | `--min-severity LEVEL` | Hide findings below LEVEL. Default `info`. The summary still counts everything. |
 | `--fail-on LEVEL` | Exit 1 if any finding is at or above LEVEL. Default `high`. |
 | `--sarif FILE` | Also write the shown findings as SARIF 2.1.0 to FILE, with paths relative to the working directory. |
+| `--baseline FILE` | Report changes since the snapshot in FILE (DRF rules). Creates FILE when it does not exist. See [Drift detection](#drift-detection). |
+| `--update-baseline` | Rewrite the `--baseline` FILE with the current state, accepting the changes. Findings are still printed. |
 | `--verbose` | Also list every MCP server found (rule MCP000). |
 
 Levels are `critical`, `high`, `medium`, `low`, `info`. Output is colored only when stdout is a terminal and `NO_COLOR` is unset. Secrets are shown as their first four characters and length. Invisible characters are printed as `\uXXXX` escapes.
@@ -60,6 +63,7 @@ jobs:
 | `fail-on` | `high` | Fail the step if any finding is at or above this level. |
 | `sarif-file` | `dotagent-scan.sarif` | Where to write the SARIF log. |
 | `upload` | `true` | Upload the log with `github/codeql-action/upload-sarif`. Set `false` to only write the file, for example on pull requests from forks, whose token cannot write security events. |
+| `baseline` | empty | Path to a committed baseline file, relative to the workspace. Empty turns drift detection off. The action never writes it: commit one made with `--baseline` locally. |
 
 Findings appear under Security, Code scanning, ranked by severity: critical and high are errors, medium is a warning, low and info are notes. The SARIF log holds the same redacted evidence as the text output. The action uses `actions/setup-python@v5` and `github/codeql-action/upload-sarif@v3` by major tag. To pin everything by commit SHA, reference this action by SHA and fork it to pin its inner actions the same way.
 
@@ -87,6 +91,38 @@ With `--path`, every file in the tree is matched by name:
 - `package.json` `scripts` (only under `--path`), for CFG007.
 
 A settings file found under `--path` counts as project-level, because a cloned repository controls it; only the home locations are user-level. `node_modules` and `.git` are skipped, and files over 2 MB are reported and skipped. A file that does not parse produces one INFO finding instead of stopping the scan.
+
+## Drift detection
+
+A single scan judges each config by its content. It cannot see that an MCP server you approved last week now runs another command (MCPoison), that a worm added the same server to four clients (SANDWORM_MODE), or that a plugin rewrote your hooks (PromptArmor). `--baseline` records the state you accept and reports every security-relevant change since.
+
+```
+dotagent-scan --baseline FILE                     # first run: FILE missing -> write it (BAS001 "created")
+dotagent-scan --baseline FILE                     # later runs: normal findings + DRF findings; FILE unchanged
+dotagent-scan --baseline FILE --update-baseline   # accept the current state: rewrite FILE, still print findings
+```
+
+Drift findings are ordinary findings, so `--json`, `--sarif`, `--min-severity` and `--fail-on` work unchanged, and a normal rule still judges the new content of a changed file. Only a missing FILE or `--update-baseline` writes it, atomically. An unreadable or wrong-version FILE is reported as BAS001 and left as it is.
+
+What is stored, per item:
+
+- MCP server, keyed by client, file and name: transport, command, args and url with secrets redacted the way findings show them, the resolved package spec, the names of env and header keys, and an HMAC of each value.
+- Hook, keyed by file, event, matcher and command: the redacted command and `suppressOutput`.
+- Settings file: an HMAC of each security-relevant key (permissions entries, env values, credential helpers, MCP approval keys, VS Code auto-approve, Codex approval and sandbox) and the flags that turn approval off. `theme` and other keys are not tracked. Hooks and servers in the file are tracked as their own items.
+- Instructions, skills, skill scripts, `package.json` scripts: a line count and an HMAC of the text. No text is stored.
+
+Every digest is an HMAC-SHA256 keyed with a random per-baseline salt, so the file holds no secret value and no document text. Configs are compared parsed, so reordering keys or servers, reformatting, and JSONC comments are not drift; text is compared without BOM, with LF line ends and without trailing whitespace at the end.
+
+Paths are stored relative to the `--path` root (`@1/`, `@2/` prefixes when there are several, so keep their order) or to `~/` for home locations. A baseline committed in a repository therefore matches the same tree in CI on any machine.
+
+Where to keep it: the baseline is only as trustworthy as its location. Someone who can write both your configs and the baseline can hide a change. Keep it outside the scanned trees, for example in your home directory for a home scan, or commit it and review every change to it in pull requests. `--baseline` refuses to write inside a scanned `--path` unless the file is named `.dotagent-baseline.json`, so a typo cannot drop it into a skill directory.
+
+Limits:
+
+- It compares files, not running servers. A server whose package changes behavior at the same pinned version, or whose tool list changes at runtime, is not seen.
+- The salt is stored in the file. HMACs stop the file from revealing values and from matching precomputed tables, but a short or guessable value (`true`, a 6-digit PIN) can be confirmed by brute force from the file. Treat the baseline as sensitive as the config keys it names.
+- The baseline is not signed. Review changes to it as you would review the configs.
+- A server renamed in the same file is paired with the removed one in key order; two renames in one file at once may be paired the other way round.
 
 ## Rules
 
@@ -122,6 +158,14 @@ Each finding carries `refs`: OWASP MCP Top 10 (`MCPnn`), Top 10 for Agentic Appl
 | CFG005 | MEDIUM / HIGH | A credential helper command (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`). HIGH in a project-level file or when the command downloads and runs code. | MCP01, ASI05 |
 | CFG006 | HIGH / MEDIUM | An agent approves every tool call: VS Code `chat.tools.global.autoApprove` (or the older `chat.tools.autoApprove`), `chat.defaultConfiguration.approvals: allowAll`, `chat.permissions.default: autoApprove/autopilot`, `github.copilot.chat.claudeAgent.allowDangerouslySkipPermissions`, Codex `approval_policy = "never"` with `sandbox_mode = "danger-full-access"` at the top level or in a profile (either alone is MEDIUM), Gemini CLI `mcpServers.<x>.trust: true` (MEDIUM). | ASI03, LLM06 |
 | CFG007 | HIGH / MEDIUM | A hook, skill script or `package.json` script launches an agent CLI (`claude`, `codex`, `gemini`, `q`, `kiro`, `cursor-agent`, `amp`, `aider`, `opencode`, or their npm packages) with its safety off: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--yolo`, `--trust-all-tools`, `--permission-mode bypassPermissions`, `--approval-mode yolo`. `--full-auto` with no network or credential indicator is MEDIUM. The flag and the CLI must be on the same line (s1ngularity). | ASI03, ASI05 |
+| DRF001 | HIGH / MEDIUM | With `--baseline`: an MCP server's command, args, url or transport changed since the baseline (MCPoison), shown as the words that changed, redacted. A server renamed and changed in the same file is reported here as "renamed from". MEDIUM when the only change is one package from a pinned version to another pinned version outside any MCP009 range. | MCP04, ASI04, AST07 |
+| DRF002 | MEDIUM / HIGH | With `--baseline`: an MCP server added since the baseline. HIGH when a server with the same command basename and args (or url) was added to 2 or more clients in this scan (SANDWORM_MODE). | MCP04, ASI04, AST07 |
+| DRF003 | MEDIUM | With `--baseline`: env or header values of an MCP server changed, or keys were added or removed. Key names are shown, values never. | MCP04, ASI04, AST07 |
+| DRF004 | HIGH | With `--baseline`: a hook added, or its command or `suppressOutput` changed (PromptArmor). Reordering hooks is not drift. | MCP04, ASI04, AST07 |
+| DRF005 | MEDIUM / HIGH | With `--baseline`: security-relevant settings changed; the changed keys are listed. HIGH when the change loosens: a bypass mode, `enableAllProjectMcpServers`, Codex `approval_policy = never` or `sandbox_mode = danger-full-access`, VS Code auto-approve, or a Gemini server's `trust` turns on; an allow or `enabledMcpjsonServers` entry is added; a `*_BASE_URL` or proxy env key appears. | ASI03, AST07 |
+| DRF006 | MEDIUM / LOW | With `--baseline`: instructions, a skill, a skill script or a `package.json` script added or changed, with line counts before and after. MEDIUM for files loaded in every session (before or after) and skill scripts, LOW otherwise. | AST07, MCP03 |
+| DRF007 | INFO | With `--baseline`: an item removed since the baseline, or an MCP server only renamed. | AST07 |
+| BAS001 | INFO | The baseline file was created or updated, could not be read, has another version, or was not written because it is inside a scanned `--path`. | |
 | SCAN001 / SCAN002 | INFO | A config could not be read or parsed, or was over 2 MB. | |
 
 Text rules apply to skills, agents, commands, rules and instruction files, memory files, templates and any `description` string inside an MCP config. The invisible-character rules (TXT001-003, TXT007) also read skill scripts.
@@ -151,13 +195,13 @@ Current result: 71/71 malicious cases caught, 0/32 benign cases flagged at MEDIU
 See [docs/threat-model.md](docs/threat-model.md) for the documented attacks this scanner targets, which ones each rule covers, and what a static scanner cannot see.
 
 - Static only. It never starts or connects to an MCP server, so it sees the descriptions written in config files, not the tool list a server returns at runtime.
-- It cannot detect a rug pull: a server or package that changes behavior after you approved it. Pinning versions (MCP001) narrows that window but does not close it.
+- Without `--baseline` it cannot detect a rug pull: a config changed after you approved it. With it, changes to configs are caught (DRF001-DRF007), but a package that changes behavior at the same pinned version, or a server whose runtime tool list changes, is not. Pinning versions (MCP001) narrows that window.
 - Hooks are judged by their command line. A hook that runs `bash script.sh` is not followed into the script; scripts inside a skill directory are scanned on their own.
 - MCP009's advisory table is small and offline. It knows only the entries listed above and is refreshed per release; it is not a substitute for a dependency audit.
 - Injection detection is pattern based and tuned for precision. Paraphrased or non-English instructions will get through.
 - It does not verify that a matched token is live, and it does not read secrets from files referenced by path.
 - Continue's YAML configs (`config.yaml`, `.continue/mcpServers/*.yaml`) are not read; the scanner uses only the standard library, which has no YAML parser.
-- Not covered yet: drift or rug-pull detection against a saved baseline (planned for v3 as `--baseline`), toxic tool-combination analysis (an untrusted-input server plus private data plus an exfiltration sink), `.dxt`/`.mcpb` extension manifests, MCP sampling abuse (needs a live server), and trust-bypass artifacts in repositories (a `.git` file pointing outside the tree, case-variant config directories, symlinked configs).
+- Not covered yet: toxic tool-combination analysis (an untrusted-input server plus private data plus an exfiltration sink), `.dxt`/`.mcpb` extension manifests, MCP sampling abuse (needs a live server), and trust-bypass artifacts in repositories (a `.git` file pointing outside the tree, case-variant config directories, symlinked configs).
 
 ## License
 
