@@ -233,6 +233,18 @@ class Drift(Workspace):
                          {("claude-code:rogue", Severity.HIGH), ("cursor:rogue", Severity.HIGH)})
         self.assertIn("added to 2 clients", findings[0].evidence)
 
+    def test_DRF003_env_and_header_values(self):
+        write(self.root, ".mcp.json", mcp(api={"type": "http", "url": "https://mcp.example.com/mcp",
+                                               "headers": {"Authorization": FAKE_HEADER}, "env": {"A": "1", "B": "2"}}))
+        self.scan(update=True)
+        write(self.root, ".mcp.json", mcp(api={"type": "http", "url": "https://mcp.example.com/mcp",
+                                               "headers": {"Authorization": FAKE_HEADER[:-2] + "00"},
+                                               "env": {"A": "1", "C": "3"}}))
+        [f] = self.only("DRF003")
+        self.assertEqual(f.severity, Severity.MEDIUM)
+        self.assertIn("env.B (removed), env.C (added), headers.Authorization (changed)", f.evidence)
+        self.assertNotIn(FAKE_HEADER[-10:-2], f.evidence)
+
     def test_update_baseline_reports_the_drift_it_accepts(self):
         self.servers(fs={"command": "node", "args": ["server.js"]})
         self.only("DRF001", [f for f in self.scan(update=True) if f.rule_id.startswith("DRF")])

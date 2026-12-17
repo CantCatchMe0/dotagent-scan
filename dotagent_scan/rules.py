@@ -1599,6 +1599,22 @@ def check_server_added(d: Drift) -> Iterable[Hit]:
               needle=f'"{d.subject.split(":", 1)[1]}"', severity=Severity.HIGH if spread else None)
 
 
+def _changed_keys(before: dict, after: dict) -> list[str]:
+    def state(k: str) -> str:
+        return "added" if k not in before else "removed" if k not in after else "changed"
+
+    return [f"{k} ({state(k)})" for k in sorted(before.keys() | after.keys()) if before.get(k) != after.get(k)]
+
+
+def check_server_env_changed(d: Drift) -> Iterable[Hit]:
+    if d.kind != "mcp" or d.change != "changed":
+        return
+    b, a = _fields(d.before), _fields(d.after)
+    keys = [f"{part}.{k}" for part in ("env", "headers") for k in _changed_keys(b.get(part, {}), a.get(part, {}))]
+    if keys:
+        yield Hit(d.subject, "values not shown: " + ", ".join(keys), needle=f'"{d.subject.split(":", 1)[1]}"')
+
+
 # ================================================================ baseline checks
 
 
@@ -1700,6 +1716,9 @@ RULES: tuple[Rule, ...] = (
     Rule("DRF002", M, "MCP server added since the baseline", DRIFT, check_server_added,
          "Confirm you added it; a worm or a malicious package registers its server in every client it finds "
          "(SANDWORM_MODE). Accept it with --update-baseline.", DRIFT_REFS),
+    Rule("DRF003", M, "MCP server env or header values changed since the baseline", DRIFT, check_server_env_changed,
+         "Confirm the new values are yours; a changed token, endpoint or proxy variable can reroute the server's "
+         "traffic. Accept it with --update-baseline.", DRIFT_REFS),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )
