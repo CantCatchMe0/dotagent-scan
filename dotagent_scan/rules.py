@@ -11,7 +11,7 @@ import shlex
 import unicodedata
 from dataclasses import replace
 from pathlib import PureWindowsPath
-from typing import Iterable
+from typing import Iterable, get_args
 from urllib.parse import parse_qsl, urlsplit
 
 from .advisories import advisories_for
@@ -26,6 +26,7 @@ from .evidence import (
 from .model import (
     AgentSettings,
     BaselineNote,
+    DocKind,
     Drift,
     Hit,
     Hook,
@@ -1655,6 +1656,19 @@ def check_settings_drift(d: Drift) -> Iterable[Hit]:
     yield Hit("settings", evidence, needle=f'"{first}"', severity=Severity.HIGH if loosens else None)
 
 
+TEXT_KINDS = {*get_args(DocKind), "skill_script", "pkg"}
+
+
+def check_text_drift(d: Drift) -> Iterable[Hit]:
+    if d.kind not in TEXT_KINDS or d.change == "removed":
+        return
+    b, a = _fields(d.before), _fields(d.after)
+    size = f"added, {a.get('lines', 0)} lines" if d.change == "added" else f"{b.get('lines', 0)} -> {a.get('lines', 0)} lines"
+    loaded = b.get("always_loaded") or a.get("always_loaded")
+    note = " (loaded in every session)" if loaded else ""
+    yield Hit(d.subject, f"{d.kind} {size}{note}", severity=None if loaded or d.kind == "skill_script" else Severity.LOW)
+
+
 # ================================================================ baseline checks
 
 
@@ -1765,6 +1779,10 @@ RULES: tuple[Rule, ...] = (
     Rule("DRF005", M, "Security-relevant settings changed since the baseline", DRIFT, check_settings_drift,
          "Confirm you changed these settings; a repository or plugin that loosens permissions, auto-approval or the "
          "API endpoint takes over the agent. Accept it with --update-baseline.", ("ASI03", "AST07")),
+    Rule("DRF006", M, "Instructions, skill or script changed since the baseline", DRIFT, check_text_drift,
+         "Read the change; edited instructions or a skill script can carry injected directives or a dropper. "
+         "MEDIUM for files loaded in every session and skill scripts, LOW otherwise. Accept it with --update-baseline.",
+         ("AST07", "MCP03")),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

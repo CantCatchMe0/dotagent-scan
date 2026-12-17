@@ -145,7 +145,13 @@ def _hook(h: Hook, salt: str) -> Item:
     return {"kind": "hook", "digest": mac(salt, [h.command, h.suppress_output]), "fields": _compact(fields)}
 
 
+def normalize(text: str) -> str:
+    """Text as compared: no BOM, LF line ends, no trailing whitespace at the end of the file."""
+    return text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").rstrip()
+
+
 def _text(kind: str, text: str, salt: str, always_loaded: bool = False) -> Item:
+    text = normalize(text)
     fields = {"lines": len(text.splitlines()), "always_loaded": always_loaded}
     return {"kind": kind, "digest": mac(salt, text), "fields": _compact(fields)}
 
