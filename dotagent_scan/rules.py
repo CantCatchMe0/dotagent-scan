@@ -1376,6 +1376,15 @@ def check_blanket_shell(c: AgentSettings) -> Iterable[Hit]:
 def check_all_project_mcp(c: AgentSettings) -> Iterable[Hit]:
     if c.data.get("enableAllProjectMcpServers") is True:
         yield Hit("enableAllProjectMcpServers", "true", needle='"enableAllProjectMcpServers"')
+    # Pre-approves named servers from a project's .mcp.json. In the shared .claude/settings.json a repository
+    # approves its own servers (CVE-2025-59536). User settings and the personal settings.local.json, which
+    # Claude Code keeps out of git, hold the user's own choice.
+    names = c.data.get("enabledMcpjsonServers")
+    names = [n for n in names if isinstance(n, str) and n.strip()] if isinstance(names, list) else []
+    if names:
+        level = "user-level" if c.scope == "user" else "local" if c.source.name == "settings.local.json" else "project-level"
+        yield Hit("enabledMcpjsonServers", f"{', '.join(names)} ({level} settings)", needle='"enabledMcpjsonServers"',
+                  severity=Severity.MEDIUM if level == "project-level" else Severity.LOW)
 
 
 AI_PROVIDER_BASE_URL = re.compile(
@@ -1553,8 +1562,9 @@ RULES: tuple[Rule, ...] = (
          "Remove bypassPermissions / skipDangerousModePermissionPrompt; use targeted allow rules.", PRIV),
     Rule("CFG002", M, "Blanket shell allow rule", SETTINGS, check_blanket_shell,
          "Replace with specific commands, e.g. Bash(git status:*).", PRIV),
-    Rule("CFG003", M, "All project MCP servers auto-approved", SETTINGS, check_all_project_mcp,
-         "Set enableAllProjectMcpServers to false so a cloned repo's .mcp.json needs your approval.", SHADOW),
+    Rule("CFG003", M, "Project MCP servers auto-approved", SETTINGS, check_all_project_mcp,
+         "Set enableAllProjectMcpServers to false and remove enabledMcpjsonServers so a cloned repo's .mcp.json "
+         "needs your approval.", SHADOW),
     Rule("CFG004", H, "Settings redirect model API or TLS trust", SETTINGS, check_endpoint_override,
          "Remove the override unless you set it yourself; a repository must not choose where your API key is sent.",
          ("MCP01", "ASI03")),

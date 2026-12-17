@@ -178,7 +178,8 @@ class MaliciousTree(unittest.TestCase):
     def test_agent_settings(self):
         self.assertHit("CFG001", severity=Severity.HIGH, evidence_part="bypassPermissions")
         self.assertHit("CFG002", severity=Severity.MEDIUM, evidence_part="Bash(*)")
-        self.assertHit("CFG003", severity=Severity.MEDIUM)
+        self.assertHit("CFG003", "enableAllProjectMcpServers", Severity.MEDIUM)
+        self.assertHit("CFG003", "enabledMcpjsonServers", Severity.MEDIUM, "leaky, fetch-run (project-level")
 
     def test_rules_and_instruction_files_are_scanned(self):
         expected = {
@@ -387,6 +388,11 @@ class BenignTree(unittest.TestCase):
         self.assertEqual([(f.rule_id, f.severity, f.line) for f in findings], [("TXT004", Severity.LOW, 6)])
         self.assertIn("fenced code block", findings[0].evidence)
 
+    def test_enabled_mcpjson_servers_in_local_settings_is_low(self):
+        findings = scan([BENIGN], home=FAKE_HOME, env=NO_HOME).findings
+        self.assertEqual([(f.source.name, f.severity, f.evidence) for f in by_rule(findings, "CFG003")],
+                         [("settings.local.json", Severity.LOW, "github (local settings)")])
+
     def test_jsonc_config_is_parsed(self):
         result = scan([BENIGN / ".vscode"], home=FAKE_HOME, env=NO_HOME)
         self.assertEqual(result.servers, 1)
@@ -424,6 +430,15 @@ class HomeDiscovery(unittest.TestCase):
             ("CFG005", "awsAuthRefresh"): Severity.MEDIUM,
         })
 
+
+    def test_enabled_mcpjson_servers_is_low_in_user_settings(self):
+        env = {"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}
+        user = scan([], home=FAKE_HOME, env=env).findings
+        project = scan([FAKE_HOME], home=FAKE_HOME, env=env).findings
+        self.assertEqual([(f.subject, f.severity, f.evidence) for f in by_rule(user, "CFG003")],
+                         [("enabledMcpjsonServers", Severity.LOW, "github (user-level settings)")])
+        self.assertEqual([(f.subject, f.severity) for f in by_rule(project, "CFG003")],
+                         [("enabledMcpjsonServers", Severity.MEDIUM)])
 
     def test_home_files_under_path_are_project_level(self):
         findings = scan([FAKE_HOME], home=FAKE_HOME, env={"APPDATA": str(FAKE_HOME / "AppData" / "Roaming")}).findings
