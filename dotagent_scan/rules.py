@@ -1510,6 +1510,85 @@ def check_auto_approve(c: AgentSettings) -> Iterable[Hit]:
     return check(c) if check else ()
 
 
+# ================================================================ drift checks
+# Each reads one Drift from baseline.compare: an item that was added, removed or changed since the baseline.
+
+
+def _fields(item: dict | None) -> dict:
+    return item["fields"] if item else {}
+
+
+def launch_words(fields: dict) -> list[str]:
+    """The url of a remote server, or the command and args of a local one, from a baseline item's fields."""
+    if fields.get("transport", "stdio") != "stdio":
+        return [fields.get("url", "")]
+    return [fields.get("command", ""), *fields.get("args", [])]
+
+
+def _specs(fields: dict) -> dict[str, str]:
+    """package spec -> ecosystem, from "eco:spec" entries."""
+    return {spec: eco for eco, spec in (p.split(":", 1) for p in fields.get("packages", []))}
+
+
+def _clip(text: str, width: int = 55) -> str:
+    return text if len(text) <= width else text[: width - 3] + "..."
+
+
+def _word_diff(old: list[str], new: list[str]) -> str:
+    """"old -> new" for the words that differ, with "..." for a shared head or tail."""
+    head = 0
+    while head < min(len(old), len(new)) and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+
+    def show(words: list[str]) -> str:
+        middle = words[head:len(words) - tail]
+        return _clip(" ".join((["..."] if head else []) + middle + (["..."] if tail else [])) or "(nothing)")
+
+    return f"{show(old)} -> {show(new)}"
+
+
+def _version_change(b: dict, a: dict) -> tuple[Severity, str] | None:
+    """When the only change is one package's version: HIGH if it is now unpinned or has a known advisory,
+    MEDIUM for a bump to another pinned version. None for any other change."""
+    keep = ("transport", "command", "url")
+    old_args, new_args = b.get("args", []), a.get("args", [])
+    if any(b.get(k) != a.get(k) for k in keep) or len(old_args) != len(new_args):
+        return None
+    changed = [(o, n) for o, n in zip(old_args, new_args) if o != n]
+    old_specs, new_specs = _specs(b), _specs(a)
+    if len(changed) != 1 or changed[0][0] not in old_specs or changed[0][1] not in new_specs:
+        return None
+    (o, n), eco = changed[0], new_specs[changed[0][1]]
+    old_parsed, new_parsed = split_spec(eco, o), split_spec(eco, n)
+    if not old_parsed or not new_parsed or old_parsed[0] != new_parsed[0]:
+        return None
+    if (npm_pinned if eco == "npm" else py_pinned)(n) is False:
+        return Severity.HIGH, "now unpinned: "
+    known = advisories_for(eco, *new_parsed) if new_parsed[1] else []
+    if known:
+        return Severity.HIGH, f"version with advisory {known[0].ids}: "
+    return Severity.MEDIUM, "pinned version change: "
+
+
+def check_server_changed(d: Drift) -> Iterable[Hit]:
+    if d.kind != "mcp" or d.change != "changed":
+        return
+    b, a = _fields(d.before), _fields(d.after)
+    if all(b.get(k) == a.get(k) for k in ("transport", "command", "args", "url", "launch")):
+        return
+    old, new = launch_words(b), launch_words(a)
+    if old == new and b.get("transport") == a.get("transport"):
+        evidence, severity = "a redacted argument or URL value changed (values are not stored)", None
+    else:
+        moved = f"{b.get('transport')} -> {a.get('transport')}; " if b.get("transport") != a.get("transport") else ""
+        severity, note = _version_change(b, a) or (None, moved)
+        evidence = note + _word_diff(old, new)
+    yield Hit(d.subject, evidence, needle=f'"{d.subject.split(":", 1)[1]}"', severity=severity)
+
+
 # ================================================================ baseline checks
 
 
@@ -1535,6 +1614,7 @@ PRIV = ("MCP02", "ASI03", "LLM06")
 SHADOW = ("MCP09", "ASI04")
 POISON = ("MCP03", "ASI01", "AST04", "LLM01")
 INJECT = ("MCP06", "ASI01", "AST05", "LLM01")
+DRIFT_REFS = ("MCP04", "ASI04", "AST07")
 
 RULES: tuple[Rule, ...] = (
     Rule("MCP000", I, "MCP server inventory", MCP, check_inventory,
@@ -1604,6 +1684,9 @@ RULES: tuple[Rule, ...] = (
     Rule("CFG007", H, "Agent CLI launched with its safety checks off", RUNS_COMMANDS, check_agent_cli_bypass,
          "Remove the bypass flag; an agent run without approvals does whatever its prompt says, including a prompt "
          "an attacker wrote.", ("ASI03", "ASI05")),
+    Rule("DRF001", H, "MCP server launch command changed since the baseline", DRIFT, check_server_changed,
+         "Confirm who changed it; an approved server swapped to another command runs with no new prompt (MCPoison). "
+         "Accept it with --update-baseline.", DRIFT_REFS),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

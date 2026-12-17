@@ -36,6 +36,7 @@ from .rules import (
     VSCODE_AUTO_APPROVE,
     argv,
     effective_argv,
+    launch_words,
     runner_packages,
     server_secrets,
     setting,
@@ -215,12 +216,6 @@ def snapshot(artifacts: list[Artifact], anchors: list[Anchor], salt: str, create
 # ---------------------------------------------------------------- compare
 
 
-def launch_words(fields: dict) -> list[str]:
-    if fields.get("transport", "stdio") != "stdio":
-        return [fields.get("url", "")]
-    return [fields.get("command", ""), *fields.get("args", [])]
-
-
 def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list[Drift]:
     """Every item whose digest differs, plus added and removed ones. peers is set on each added MCP
     server: how many clients had a server with the same launch command added in this scan."""
@@ -231,12 +226,14 @@ def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list
         if b and a and b["digest"] == a["digest"]:
             continue
         drifts.append(Drift(locate(key_path(key)), key, (a or b)["kind"], key_subject(key), b, a))
+    def launch(d: Drift) -> tuple | None:
+        return tuple(launch_words(d.after["fields"])) if d.kind == "mcp" and d.change == "added" else None
+
     clients: dict[tuple, set[str]] = defaultdict(set)
-    added = [d for d in drifts if d.kind == "mcp" and d.change == "added"]
-    for d in added:
-        clients[tuple(launch_words(d.after["fields"]))].add(d.key.split("|")[1])
-    return [replace(d, peers=len(clients[tuple(launch_words(d.after["fields"]))])) if d in added else d
-            for d in drifts]
+    for d in drifts:
+        if launch(d):
+            clients[launch(d)].add(d.key.split("|")[1])
+    return [replace(d, peers=len(clients[launch(d)])) if launch(d) else d for d in drifts]
 
 
 # ---------------------------------------------------------------- file boundary
