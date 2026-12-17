@@ -1566,26 +1566,32 @@ def _version_change(b: dict, a: dict) -> tuple[Severity, str] | None:
     old_parsed, new_parsed = split_spec(eco, o), split_spec(eco, n)
     if not old_parsed or not new_parsed or old_parsed[0] != new_parsed[0]:
         return None
-    if (npm_pinned if eco == "npm" else py_pinned)(n) is False:
+    pinned = npm_pinned if eco == "npm" else py_pinned
+    if pinned(n) is False:
         return Severity.HIGH, "now unpinned: "
     known = advisories_for(eco, *new_parsed) if new_parsed[1] else []
     if known:
         return Severity.HIGH, f"version with advisory {known[0].ids}: "
-    return Severity.MEDIUM, "pinned version change: "
+    return (Severity.MEDIUM, "pinned version change: ") if pinned(o) else None
+
+
+def _same_launch(b: dict, a: dict) -> bool:
+    return all(b.get(k) == a.get(k) for k in ("transport", "command", "args", "url", "launch"))
 
 
 def check_server_changed(d: Drift) -> Iterable[Hit]:
     if d.kind != "mcp" or d.change != "changed":
         return
     b, a = _fields(d.before), _fields(d.after)
-    if all(b.get(k) == a.get(k) for k in ("transport", "command", "args", "url", "launch")):
+    if _same_launch(b, a):
         return
     old, new = launch_words(b), launch_words(a)
+    renamed = f"renamed from {d.renamed_from} and changed: " if d.renamed_from else ""
     if old == new and b.get("transport") == a.get("transport"):
-        evidence, severity = "a redacted argument or URL value changed (values are not stored)", None
+        evidence, severity = renamed + "a redacted argument or URL value changed (values are not stored)", None
     else:
         moved = f"{b.get('transport')} -> {a.get('transport')}; " if b.get("transport") != a.get("transport") else ""
-        severity, note = _version_change(b, a) or (None, moved)
+        severity, note = (None if renamed else _version_change(b, a)) or (None, renamed + moved)
         evidence = note + _word_diff(old, new)
     yield Hit(d.subject, evidence, needle=f'"{d.subject.split(":", 1)[1]}"', severity=severity)
 
@@ -1667,6 +1673,13 @@ def check_text_drift(d: Drift) -> Iterable[Hit]:
     loaded = b.get("always_loaded") or a.get("always_loaded")
     note = " (loaded in every session)" if loaded else ""
     yield Hit(d.subject, f"{d.kind} {size}{note}", severity=None if loaded or d.kind == "skill_script" else Severity.LOW)
+
+
+def check_removed(d: Drift) -> Iterable[Hit]:
+    if d.change == "removed":
+        yield Hit(d.subject, f"{d.kind} removed since the baseline")
+    elif d.kind == "mcp" and d.renamed_from and _same_launch(_fields(d.before), _fields(d.after)):
+        yield Hit(d.subject, f"renamed from {d.renamed_from}", needle=f'"{d.subject.split(":", 1)[1]}"')
 
 
 # ================================================================ baseline checks
@@ -1783,6 +1796,8 @@ RULES: tuple[Rule, ...] = (
          "Read the change; edited instructions or a skill script can carry injected directives or a dropper. "
          "MEDIUM for files loaded in every session and skill scripts, LOW otherwise. Accept it with --update-baseline.",
          ("AST07", "MCP03")),
+    Rule("DRF007", I, "Item removed or renamed since the baseline", DRIFT, check_removed,
+         "No action if you removed or renamed it; accept it with --update-baseline.", ("AST07",)),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

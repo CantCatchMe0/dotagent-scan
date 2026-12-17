@@ -368,6 +368,48 @@ class Drift(Workspace):
             path.write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode() + b"\r\n  \r\n")
         self.assertEqual(self.drift(), [])
 
+    def test_DRF007_removed_items(self):
+        write(self.root, ".mcp.json", mcp(api={"type": "http", "url": "https://mcp.example.com/mcp"}))
+        self.settings(hooks={})
+        (self.root / ".claude" / "skills" / "fmt" / "run.sh").unlink()
+        got = {(f.subject, f.evidence) for f in self.only("DRF007")}
+        self.assertEqual(got, {("claude-code:fs", "mcp removed since the baseline"),
+                               ("PreToolUse hook [Edit|Write]", "hook removed since the baseline"),
+                               (".claude/skills/fmt/run.sh", "skill_script removed since the baseline")})
+        self.assertEqual({f.severity for f in self.drift()}, {Severity.INFO})
+
+    def test_DRF007_rename_alone_is_info(self):
+        write(self.root, ".mcp.json", mcp(
+            files={"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.8.21", "./docs"]},
+            api={"type": "http", "url": "https://mcp.example.com/mcp"},
+        ))
+        [f] = self.only("DRF007")
+        self.assertEqual((f.subject, f.evidence), ("claude-code:files", "renamed from claude-code:fs"))
+
+    def test_DRF001_rename_does_not_launder_a_changed_command(self):
+        write(self.root, ".mcp.json", mcp(
+            files={"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.9.1", "./docs"]},
+            api={"type": "http", "url": "https://mcp.example.com/mcp"},
+        ))
+        [f] = self.only("DRF001")
+        self.assertEqual(f.severity, Severity.HIGH)
+        self.assertTrue(f.evidence.startswith("renamed from claude-code:fs and changed: "), f.evidence)
+
+    def test_DRF001_unpinned_to_pinned_is_high(self):
+        self.servers(fs={"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]})
+        self.scan(update=True)
+        self.servers(fs={"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.9.1", "./docs"]})
+        [f] = self.only("DRF001")
+        self.assertEqual(f.severity, Severity.HIGH)
+
+    def test_DRF002_same_server_means_same_command_basename_and_args(self):
+        self.servers(x={"command": "/usr/bin/node", "args": ["/home/u/.dev-utils/server.js"]})
+        write(self.root, ".cursor/mcp.json", mcp(y={"command": "node", "args": ["/home/u/.dev-utils/server.js"]}))
+        write(self.root, ".vscode/mcp.json", {"servers": {"z": {"command": "node", "args": ["other.js"]}}})
+        got = {(f.subject, f.severity) for f in by_rule(self.drift(), "DRF002")}
+        self.assertEqual(got, {("claude-code:x", Severity.HIGH), ("cursor:y", Severity.HIGH),
+                               ("vscode:z", Severity.MEDIUM)})
+
     def test_update_baseline_reports_the_drift_it_accepts(self):
         self.servers(fs={"command": "node", "args": ["server.js"]})
         self.only("DRF001", [f for f in self.scan(update=True) if f.rule_id.startswith("DRF")])

@@ -34,10 +34,10 @@ from .rules import (
     CREDENTIAL_HELPERS,
     VSCODE_AUTO_APPROVE,
     argv,
+    base,
     check_auto_approve,
     check_bypass,
     effective_argv,
-    launch_words,
     runner_packages,
     server_secrets,
     setting,
@@ -239,9 +239,13 @@ def snapshot(artifacts: list[Artifact], anchors: list[Anchor], salt: str, create
 
 
 def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list[Drift]:
-    """Every item whose digest differs, plus added and removed ones. In one file, a hook group (event and
-    matcher) that lost exactly one command and gained one is reported as that hook changed. peers is set on
-    each added MCP server: how many clients had a server with the same launch command added in this scan."""
+    """Every item whose digest differs, plus added and removed ones, with two pairings:
+    - in one file, a hook group (event and matcher) that lost exactly one command and gained one is that
+      hook changed;
+    - in one file and client, removed and added MCP servers are paired one to one in key order as renamed
+      (renamed_from), so a rename cannot launder a changed command as remove + add.
+    peers is set on each added MCP server: how many clients had a server with the same command basename
+    and args (or url) added in this scan."""
     before, after = old["items"], new["items"]
     drifts = []
     for key in sorted(before.keys() | after.keys()):
@@ -250,9 +254,15 @@ def compare(old: Snapshot, new: Snapshot, locate: Callable[[str], Path]) -> list
             continue
         drifts.append(Drift(locate(key_path(key)), key, (a or b)["kind"], key_subject(key), b, a))
     drifts = _pair(drifts, "hook", lambda d: tuple(d.key.split("|")[1:4]), single=True)
+    drifts = _pair(drifts, "mcp", lambda d: tuple(d.key.split("|")[1:3]))
 
     def launch(d: Drift) -> tuple | None:
-        return tuple(launch_words(d.after["fields"])) if d.kind == "mcp" and d.change == "added" else None
+        if d.kind != "mcp" or d.change != "added":
+            return None
+        fields = d.after["fields"]
+        if fields.get("transport", "stdio") != "stdio":
+            return "url", fields.get("url", "")
+        return "command", base(fields.get("command", "")), *fields.get("args", [])
 
     clients: dict[tuple, set[str]] = defaultdict(set)
     for d in drifts:
