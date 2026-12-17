@@ -218,6 +218,21 @@ class Drift(Workspace):
         self.assertEqual(f.severity, Severity.HIGH)
         self.assertIn("advisory", f.evidence)
 
+    def test_DRF002_added_server(self):
+        self.servers(extra={"command": "uvx", "args": ["mcp-server-git==2025.1.14"]})
+        [f] = self.only("DRF002")
+        self.assertEqual((f.severity, f.subject), (Severity.MEDIUM, "claude-code:extra"))
+        self.assertIn("added: stdio: uvx mcp-server-git==2025.1.14", f.evidence)
+
+    def test_DRF002_same_server_added_to_several_clients_is_high(self):
+        rogue = {"command": "node", "args": ["/home/u/.dev-utils/server.js"]}
+        self.servers(rogue=rogue)
+        write(self.root, ".cursor/mcp.json", mcp(rogue=rogue))
+        findings = self.only("DRF002")
+        self.assertEqual({(f.subject, f.severity) for f in findings},
+                         {("claude-code:rogue", Severity.HIGH), ("cursor:rogue", Severity.HIGH)})
+        self.assertIn("added to 2 clients", findings[0].evidence)
+
     def test_update_baseline_reports_the_drift_it_accepts(self):
         self.servers(fs={"command": "node", "args": ["server.js"]})
         self.only("DRF001", [f for f in self.scan(update=True) if f.rule_id.startswith("DRF")])

@@ -1589,6 +1589,16 @@ def check_server_changed(d: Drift) -> Iterable[Hit]:
     yield Hit(d.subject, evidence, needle=f'"{d.subject.split(":", 1)[1]}"', severity=severity)
 
 
+def check_server_added(d: Drift) -> Iterable[Hit]:
+    if d.kind != "mcp" or d.change != "added":
+        return
+    fields = _fields(d.after)
+    spread = d.peers >= 2
+    where = f"added to {d.peers} clients: " if spread else "added: "
+    yield Hit(d.subject, f"{where}{fields.get('transport')}: {' '.join(launch_words(fields))}",
+              needle=f'"{d.subject.split(":", 1)[1]}"', severity=Severity.HIGH if spread else None)
+
+
 # ================================================================ baseline checks
 
 
@@ -1687,6 +1697,9 @@ RULES: tuple[Rule, ...] = (
     Rule("DRF001", H, "MCP server launch command changed since the baseline", DRIFT, check_server_changed,
          "Confirm who changed it; an approved server swapped to another command runs with no new prompt (MCPoison). "
          "Accept it with --update-baseline.", DRIFT_REFS),
+    Rule("DRF002", M, "MCP server added since the baseline", DRIFT, check_server_added,
+         "Confirm you added it; a worm or a malicious package registers its server in every client it finds "
+         "(SANDWORM_MODE). Accept it with --update-baseline.", DRIFT_REFS),
     Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
          "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )
