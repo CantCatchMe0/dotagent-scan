@@ -147,12 +147,15 @@ Current result: 71/71 malicious cases caught, 0/32 benign cases flagged at MEDIU
 
 ## Limitations
 
+See [docs/threat-model.md](docs/threat-model.md) for the documented attacks this scanner targets, which ones each rule covers, and what a static scanner cannot see.
+
 - Static only. It never starts or connects to an MCP server, so it sees the descriptions written in config files, not the tool list a server returns at runtime.
 - It cannot detect a rug pull: a server or package that changes behavior after you approved it. Pinning versions (MCP001) narrows that window but does not close it.
 - Hooks are judged by their command line. A hook that runs `bash script.sh` is not followed into the script; scripts inside a skill directory are scanned on their own.
 - MCP009's advisory table is small and offline. It knows only the entries listed above and is refreshed per release; it is not a substitute for a dependency audit.
 - Injection detection is pattern based and tuned for precision. Paraphrased or non-English instructions will get through.
 - It does not verify that a matched token is live, and it does not read secrets from files referenced by path.
+- `enabledMcpjsonServers` (the per-server form of CFG003, also used in CVE-2025-59536) is not checked yet.
 - Not covered yet: drift or rug-pull detection against a saved baseline (planned for v3 as `--baseline`), toxic tool-combination analysis (an untrusted-input server plus private data plus an exfiltration sink), `.dxt`/`.mcpb` extension manifests, MCP sampling abuse (needs a live server), and trust-bypass artifacts in repositories (a `.git` file pointing outside the tree, case-variant config directories, symlinked configs).
 
 ## License
