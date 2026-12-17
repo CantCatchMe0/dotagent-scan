@@ -23,7 +23,19 @@ from .evidence import (
     looks_like_placeholder,
     redact,
 )
-from .model import AgentSettings, Hit, Hook, McpServer, PackageScript, Rule, Severity, SkillScript, TextDoc
+from .model import (
+    AgentSettings,
+    BaselineNote,
+    Drift,
+    Hit,
+    Hook,
+    McpServer,
+    PackageScript,
+    Rule,
+    Severity,
+    SkillScript,
+    TextDoc,
+)
 
 # ================================================================ helpers
 
@@ -547,15 +559,22 @@ def _secret_fields(s: McpServer) -> Iterable[tuple[str, str, str]]:
             pass
 
 
-def check_secrets(s: McpServer) -> Iterable[Hit]:
+def server_secrets(s: McpServer) -> list[tuple[str, str, str]]:
+    """(where, kind, secret) for each plaintext secret in the server's env, headers, args or url."""
+    out: list[tuple[str, str, str]] = []
     seen: set[str] = set()
     for where, key, value in _secret_fields(s):
         found = find_tokens(value) or ([("literal value", value)] if key and _secret_literal(key, value) else [])
         for kind, secret in found:
-            if secret in seen:
-                continue
-            seen.add(secret)
-            yield Hit(_server_subject(s), f"{where} = {redact(secret)} [{kind}]", needle=secret)
+            if secret not in seen:
+                seen.add(secret)
+                out.append((where, kind, secret))
+    return out
+
+
+def check_secrets(s: McpServer) -> Iterable[Hit]:
+    for where, kind, secret in server_secrets(s):
+        yield Hit(_server_subject(s), f"{where} = {redact(secret)} [{kind}]", needle=secret)
 
 
 def check_plain_http(s: McpServer) -> Iterable[Hit]:
@@ -1491,10 +1510,18 @@ def check_auto_approve(c: AgentSettings) -> Iterable[Hit]:
     return check(c) if check else ()
 
 
+# ================================================================ baseline checks
+
+
+def check_baseline(n: BaselineNote) -> Iterable[Hit]:
+    yield Hit(n.status, n.detail)
+
+
 # ================================================================ the table
 
 C, H, M, L, I = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO
 MCP, TEXT, HOOK, SETTINGS, SCRIPT = (McpServer,), (TextDoc,), (Hook,), (AgentSettings,), (SkillScript,)
+DRIFT, BASELINE = (Drift,), (BaselineNote,)
 # Invisible-character rules also read skill scripts; injection phrasing does not.
 CHARS = (TextDoc, SkillScript)
 RUNS_COMMANDS = (Hook, SkillScript, PackageScript)
@@ -1577,4 +1604,6 @@ RULES: tuple[Rule, ...] = (
     Rule("CFG007", H, "Agent CLI launched with its safety checks off", RUNS_COMMANDS, check_agent_cli_bypass,
          "Remove the bypass flag; an agent run without approvals does whatever its prompt says, including a prompt "
          "an attacker wrote.", ("ASI03", "ASI05")),
+    Rule("BAS001", I, "Drift baseline status", BASELINE, check_baseline,
+         "No action when it was created or updated; otherwise fix or replace the file with --update-baseline.", ()),
 )

@@ -48,6 +48,10 @@ def _parser() -> argparse.ArgumentParser:
                    help="hide findings below LEVEL (default: info)")
     p.add_argument("--fail-on", type=_severity, default=Severity.HIGH, metavar="LEVEL",
                    help="exit 1 if any finding is at or above LEVEL (default: high)")
+    p.add_argument("--baseline", type=Path, metavar="FILE",
+                   help="report changes since the snapshot in FILE (DRF rules); creates FILE when it does not exist")
+    p.add_argument("--update-baseline", action="store_true",
+                   help="rewrite the --baseline FILE with the current state (accept the changes)")
     p.add_argument("--verbose", action="store_true", help="also list every discovered MCP server")
     p.add_argument("--version", action="version", version=f"dotagent-scan {__version__}")
     return p
@@ -120,8 +124,12 @@ def render_json(result: ScanResult, min_severity: Severity) -> str:
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    args = _parser().parse_args(argv)
-    result = scan(args.path, include_home=args.include_home, verbose=args.verbose)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.update_baseline and not args.baseline:
+        parser.error("--update-baseline needs --baseline FILE")
+    result = scan(args.path, include_home=args.include_home, verbose=args.verbose,
+                  baseline=args.baseline, update_baseline=args.update_baseline)
     if args.json:
         print(render_json(result, args.min_severity))
     else:

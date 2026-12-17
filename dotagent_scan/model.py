@@ -100,6 +100,37 @@ Artifact = Union[McpServer, TextDoc, Hook, AgentSettings, SkillScript, PackageSc
 
 
 @dataclass(frozen=True)
+class Drift:
+    """One baseline item that differs in this scan. before and after are the baseline Items
+    ({"kind", "digest", "fields"}); before is None for an added item, after None for a removed one.
+    peers: for an added MCP server, how many clients had the same server added in this scan."""
+
+    source: Path
+    key: str
+    kind: str
+    subject: str
+    before: dict | None = field(default=None, hash=False)
+    after: dict | None = field(default=None, hash=False)
+    peers: int = 1
+
+    @property
+    def change(self) -> Literal["added", "removed", "changed"]:
+        return "added" if self.before is None else "removed" if self.after is None else "changed"
+
+
+BaselineStatus = Literal["created", "updated", "unreadable", "wrong-version", "refused", "unwritable"]
+
+
+@dataclass(frozen=True)
+class BaselineNote:
+    """What happened to the --baseline file in this run."""
+
+    source: Path
+    status: BaselineStatus
+    detail: str
+
+
+@dataclass(frozen=True)
 class Hit:
     """What a rule check reports. The engine turns it into a Finding.
 
