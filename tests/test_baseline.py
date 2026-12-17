@@ -293,6 +293,12 @@ class Drift(Workspace):
         self.settings(theme="light", model="opus", statusLine={"type": "command", "command": "echo hi"})
         self.assertEqual(self.drift(), [])
 
+    def test_jsonc_comments_and_trailing_commas_are_not_drift(self):
+        path = write(self.root, ".vscode/settings.json", '{\n  "chat.tools.global.autoApprove": false\n}\n')
+        self.scan(update=True)
+        path.write_text('// mine\n{\n  /* keep off */ "chat.tools.global.autoApprove": false, // no\n}\n', encoding="utf-8")
+        self.assertEqual(self.drift(), [])
+
     def test_DRF005_other_security_keys_are_medium(self):
         self.settings(permissions={"allow": ["Bash(git status:*)"], "deny": []}, env={"LOG_LEVEL": "debug"})
         [f] = self.only("DRF005")
