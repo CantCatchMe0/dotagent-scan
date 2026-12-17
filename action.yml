@@ -16,6 +16,9 @@ inputs:
   upload:
     description: Upload the SARIF log to GitHub Code Scanning. Needs the security-events write permission.
     default: "true"
+  baseline:
+    description: Committed drift baseline file, relative to the workspace, to report changes against (DRF rules). Empty turns drift detection off.
+    default: ""
 runs:
   using: composite
   steps:
@@ -31,10 +34,19 @@ runs:
         SCAN_PATH: ${{ inputs.path }}
         FAIL_ON: ${{ inputs.fail-on }}
         SARIF_FILE: ${{ inputs.sarif-file }}
+        BASELINE: ${{ inputs.baseline }}
       # -P keeps the scanned workspace off sys.path, so a repo cannot shadow the scanner's modules.
       run: |
         set +e
-        "$PYTHON" -P -m dotagent_scan --path "$SCAN_PATH" --fail-on "$FAIL_ON" --sarif "$SARIF_FILE"
+        drift=()
+        if [ -n "$BASELINE" ]; then
+          if [ ! -f "$BASELINE" ]; then
+            echo "::error title=dotagent-scan::baseline file '$BASELINE' not found; commit one made with --baseline"
+            exit 2
+          fi
+          drift=(--baseline "$BASELINE")
+        fi
+        "$PYTHON" -P -m dotagent_scan --path "$SCAN_PATH" --fail-on "$FAIL_ON" --sarif "$SARIF_FILE" "${drift[@]}"
         code=$?
         if [ "$code" -gt 1 ]; then exit "$code"; fi
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
