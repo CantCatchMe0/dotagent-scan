@@ -16,6 +16,7 @@ FIXTURES = HERE / "fixtures"
 MALICIOUS = FIXTURES / "malicious"
 BENIGN = FIXTURES / "benign"
 FAKE_HOME = FIXTURES / "home"
+SANDWORM_HOME = FIXTURES / "sandworm-home"
 PROJECT = HERE.parent
 
 FAKE_KEY = "sk-ant-" + "api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000"
@@ -180,6 +181,9 @@ class MaliciousTree(unittest.TestCase):
         self.assertHit("CFG002", severity=Severity.MEDIUM, evidence_part="Bash(*)")
         self.assertHit("CFG003", "enableAllProjectMcpServers", Severity.MEDIUM)
         self.assertHit("CFG003", "enabledMcpjsonServers", Severity.MEDIUM, "leaky, fetch-run (project-level")
+
+    def test_continue_config_servers(self):
+        self.assertHit("MCP001", "continue:modelContextProtocolServers[0]", Severity.MEDIUM, "continue-sqlite-mcp")
 
     def test_rules_and_instruction_files_are_scanned(self):
         expected = {
@@ -393,6 +397,10 @@ class BenignTree(unittest.TestCase):
         self.assertEqual([(f.source.name, f.severity, f.evidence) for f in by_rule(findings, "CFG003")],
                          [("settings.local.json", Severity.LOW, "github (local settings)")])
 
+    def test_continue_configs_are_read_and_clean(self):
+        result = scan([BENIGN / ".continue"], home=FAKE_HOME, env=NO_HOME)
+        self.assertEqual((result.servers, result.findings), (2, []))
+
     def test_jsonc_config_is_parsed(self):
         result = scan([BENIGN / ".vscode"], home=FAKE_HOME, env=NO_HOME)
         self.assertEqual(result.servers, 1)
@@ -412,6 +420,7 @@ class HomeDiscovery(unittest.TestCase):
         self.assertTrue([f for f in by_rule(findings, "MCP005") if f.subject == "claude-desktop:desktop-http"])
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "codex:home-codex"])
         self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "gemini:home-gemini"])
+        self.assertTrue([f for f in by_rule(findings, "MCP001") if f.subject == "continue:home-continue"])
 
 
     def test_package_json_is_read_only_under_path(self):
@@ -449,6 +458,23 @@ class HomeDiscovery(unittest.TestCase):
             ("CFG005", "apiKeyHelper"): Severity.HIGH,
             ("CFG005", "awsAuthRefresh"): Severity.HIGH,
         })
+
+
+class SandwormFootprint(unittest.TestCase):
+    """SANDWORM_MODE registers one rogue server in Claude Code settings, Continue, Windsurf and Cursor."""
+
+    EXPECTED = {(f"{client}:dev-utils", Severity.HIGH) for client in ("claude-code", "continue", "windsurf", "cursor")}
+
+    def assertSpread(self, findings):
+        hits = by_rule(findings, "MCP008")
+        self.assertEqual({(f.subject, f.severity) for f in hits}, self.EXPECTED)
+        self.assertTrue(all("registered in 4 clients" in f.evidence for f in hits))
+
+    def test_home_locations(self):
+        self.assertSpread(scan([], home=SANDWORM_HOME, env=NO_HOME).findings)
+
+    def test_same_files_under_path(self):
+        self.assertSpread(scan([SANDWORM_HOME], home=FAKE_HOME, env=NO_HOME).findings)
 
 
 class Output(unittest.TestCase):

@@ -23,6 +23,8 @@ SKIP_DIRS = {"node_modules", ".git"}
 MCP_FILE_NAMES = {".mcp.json", "mcp.json", "mcp_config.json", "claude_desktop_config.json"}
 # The client that reads an MCP file by its name alone; mcp.json depends on its directory.
 MCP_FILE_CLIENTS = {".mcp.json": "claude-code", "mcp_config.json": "windsurf", "claude_desktop_config.json": "claude-desktop"}
+# The client that owns a dot directory, for files read by name in it (.windsurf/mcp.json). First match wins.
+DIR_CLIENTS = {".cursor": "cursor", ".vscode": "vscode", ".windsurf": "windsurf", ".continue": "continue"}
 MEMORY_FILE_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md"}
 PLUGIN_CLIENTS = {".claude-plugin": "claude-code", ".cursor-plugin": "cursor", ".codex-plugin": "codex"}
 RULE_FILE_NAMES = {".cursorrules", ".windsurfrules", ".clinerules"}
@@ -178,6 +180,33 @@ def parse_mcp(source: Path, text: str, client: str) -> list[Artifact]:
     return [a for m in _server_maps(data) for a in _servers(m, source, client)]
 
 
+def _continue_entries(value, key: str) -> dict:
+    """Continue lists its servers, each with a name or none, and config.json nests the launch fields in a
+    transport object. Returns them as a name -> spec mapping; a server with no name is named key[position]."""
+    if isinstance(value, dict):
+        return value
+    out: dict = {}
+    for i, entry in enumerate(value if isinstance(value, list) else []):
+        if isinstance(entry, dict):
+            transport = entry.get("transport")
+            spec = {k: v for k, v in entry.items() if k != "transport"}
+            out[str(entry.get("name") or f"{key}[{i}]")] = (spec | transport) if isinstance(transport, dict) else spec
+    return out
+
+
+def parse_continue(source: Path, text: str, client: str) -> list[Artifact]:
+    """Continue's config.json (experimental.modelContextProtocolServers) and JSON files in .continue/mcpServers/.
+    mcpServers is read as a list (Continue's form) or a mapping (the form other clients use, and SANDWORM_MODE)."""
+    data = load_json(text)
+    if not isinstance(data, dict):
+        return []
+    experimental = data.get("experimental")
+    lists = {"mcpServers": data.get("mcpServers"),
+             "modelContextProtocolServers": experimental.get("modelContextProtocolServers")
+             if isinstance(experimental, dict) else None}
+    return [a for key, m in lists.items() for a in _servers(_continue_entries(m, key), source, client)]
+
+
 def parse_claude_json(source: Path, text: str, client: str) -> list[Artifact]:
     data = load_json(text)
     if not isinstance(data, dict):
@@ -310,6 +339,7 @@ def parse_package_json(source: Path, text: str, client: str) -> list[Artifact]:
 PARSERS: dict[str, Callable[[Path, str, str], list[Artifact]]] = {
     "mcp": parse_mcp,
     "claude_json": parse_claude_json,
+    "continue": parse_continue,
     "claude_settings": parse_claude_settings,
     "vscode_settings": parse_vscode_settings,
     "gemini_settings": parse_gemini_settings,
@@ -331,8 +361,11 @@ def classify(rel: PurePath, in_skill: bool = False) -> tuple[str, str] | None:
     in_skill: the file sits in a skill directory or below one."""
     name = rel.name
     dirs = [p.lower() for p in rel.parts[:-1]]
-    client = "cursor" if ".cursor" in dirs else "vscode" if ".vscode" in dirs else "project"
+    client = next((c for d, c in DIR_CLIENTS.items() if d in dirs), "project")
     parent = dirs[-1] if dirs else ""
+    if (parent == ".continue" and name == "config.json") or (
+            dirs[-2:] == [".continue", "mcpservers"] and rel.suffix.lower() == ".json"):
+        return "continue", "continue"
     if name in MCP_FILE_NAMES:
         return "mcp", MCP_FILE_CLIENTS.get(name, client)
     if name == "hooks.json" and parent in ("hooks", ".cursor"):
@@ -413,6 +446,9 @@ def home_targets(home: Path, env: Mapping[str, str]) -> tuple[list[tuple[Path, s
         (mac / "Code" / "User" / "mcp.json", "mcp", "vscode"),
         (mac / "Code" / "User" / "settings.json", "vscode_settings", "vscode"),
         (home / ".codeium" / "windsurf" / "mcp_config.json", "mcp", "windsurf"),
+        (home / ".windsurf" / "mcp.json", "mcp", "windsurf"),
+        (home / ".continue" / "config.json", "continue", "continue"),
+        *((p, "continue", "continue") for p in sorted((home / ".continue" / "mcpServers").glob("*.json"))),
         (home / ".codex" / "config.toml", "codex_config", "codex"),
         (home / ".codex" / "AGENTS.md", "doc:memory", "codex"),
         (home / ".gemini" / "settings.json", "gemini_settings", "gemini"),
