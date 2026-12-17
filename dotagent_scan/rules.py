@@ -1553,7 +1553,7 @@ def _word_diff(old: list[str], new: list[str]) -> str:
 
 def _version_change(b: dict, a: dict) -> tuple[Severity, str] | None:
     """When the only change is one package's version: HIGH if it is now unpinned or has a known advisory,
-    MEDIUM for a bump to another pinned version. None for any other change."""
+    MEDIUM from one pinned version to another. None for any other change, which stays HIGH."""
     keep = ("transport", "command", "url")
     old_args, new_args = b.get("args", []), a.get("args", [])
     if any(b.get(k) != a.get(k) for k in keep) or len(old_args) != len(new_args):
